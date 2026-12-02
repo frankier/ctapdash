@@ -5,6 +5,7 @@ from collections import Counter
 from html import escape
 
 import numpy as np
+from bokeh.core.properties import Instance
 from bokeh.layouts import column, row
 from bokeh.models import (
     Button,
@@ -44,6 +45,10 @@ def fields(title, record):
     return f"<h4>{escape(title)}</h4><table>{''.join(lines)}</table>"
 
 
+class EventChoiceTable(DataTable):
+    gutter = Instance(EventGutter)
+
+
 class EventInspector:
     def __init__(self, plot_holder):
         self.placement = PlacementSelector(
@@ -51,10 +56,19 @@ class EventInspector:
         )
         close = Button(label="Close", width=65)
         self.back = Button(label="Back to matching events", visible=False)
+        self.gutter = None
+        self.detail_range = []
+        self.highlight = checkbox(
+            "highlight even on EEG trace", checked=True, visible=False
+        )
+        self.highlight.on_change(
+            "active", lambda attr, old, new: self.update_highlight()
+        )
         self.body = column(sizing_mode="stretch_width")
         self.panel = column(
             row(self.placement.widget, close),
             self.back,
+            self.highlight,
             self.body,
             visible=False,
             width=320,
@@ -79,19 +93,33 @@ class EventInspector:
             self.panel.update(width=320, height=None, sizing_mode="stretch_height")
             self.side.children.append(self.panel)
 
+    def update_highlight(self):
+        if self.gutter is not None:
+            self.gutter.pinned = self.detail_range if enabled(self.highlight) else []
+
+    def highlight_detail(self, bounds):
+        self.detail_range = bounds
+        self.highlight.visible = bool(bounds)
+        self.update_highlight()
+
     def close(self):
+        self.highlight_detail([])
+        self.gutter = None
         self.panel.visible = False
         self.body.children = []
         self.matches = []
 
-    def open(self, sources, steps, picked):
+    def open(self, sources, steps, picked, gutter):
+        self.gutter = gutter
         self.matches = []
-        for side, index in dict.fromkeys(map(tuple, picked)):
+        for side, index, start, end in dict.fromkeys(map(tuple, picked)):
             if not 0 <= side < len(sources):
                 continue
             data = sources[side].recording.event_metadata
             if 0 <= index < len(data.rows):
-                self.matches.append((f"{'ABC'[side]} · {steps[side]}", index, data))
+                self.matches.append(
+                    (f"{'ABC'[side]} · {steps[side]}", index, data, [start, end])
+                )
         if self.matches:
             self.panel.visible = True
             if len(self.matches) == 1:
@@ -100,9 +128,12 @@ class EventInspector:
                 self.show_matches()
 
     def show_matches(self):
+        self.highlight_detail([])
         self.back.visible = False
         values = dict(step=[], event=[], type=[], latency=[])
-        for step, index, data in self.matches:
+        bounds = []
+        for step, index, data, extent in self.matches:
+            bounds.append(extent)
             record = data.rows[index]
             for key, value in zip(
                 values,
@@ -115,8 +146,9 @@ class EventInspector:
                 strict=True,
             ):
                 values[key].append(str(value))
-        source = ColumnDataSource(values)
-        table = DataTable(
+        source = ColumnDataSource({**values, "bounds": bounds})
+        table = EventChoiceTable(
+            gutter=self.gutter,
             source=source,
             columns=[TableColumn(field=k, title=k.capitalize()) for k in values],
             index_position=None,
@@ -130,7 +162,8 @@ class EventInspector:
         self.body.children = [Div(text="<b>Choose an event</b>"), table]
 
     def detail(self, choice):
-        step, index, data = self.matches[choice]
+        step, index, data, bounds = self.matches[choice]
+        self.highlight_detail(bounds)
         record = data.rows[index]
         html = fields(
             f"Step {step} · Event {index + 1}",
@@ -143,6 +176,7 @@ class EventInspector:
         self.body.children = [Div(text=html, sizing_mode="stretch_width")]
 
     def open_epoch(self, step, source, epoch):
+        self.highlight_detail([])
         self.matches = []
         self.back.visible = False
         epochs = source.recording.event_metadata.epochs
@@ -279,7 +313,7 @@ class EventControls:
 
     def inspect(self, attr, old, picked):
         if picked and self.domain:
-            self.inspector.open(self.domain.sources, self.steps, picked)
+            self.inspector.open(self.domain.sources, self.steps, picked, self.gutter)
             self.gutter.picked = []
 
     def inspect_epoch(self, attr, old, pick):

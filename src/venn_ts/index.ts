@@ -1,3 +1,4 @@
+import {EventChoiceTable} from "./event_choice_table"
 import {EventTypeTable} from "./event_type_table"
 import {EventGutter} from "./event_gutter"
 import {VennTimeSeriesRenderer} from "./vennrender"
@@ -9,6 +10,7 @@ import {ChannelAxis} from "./channel_axis"
 import {DomainMarkers} from "./domain_axis"
 import {PaletteSelector} from "./palettes"
 register_models({
+    EventChoiceTable,
     EventGutter,
     EventTypeTable,
     PaletteSelector,

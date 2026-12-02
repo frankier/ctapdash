@@ -434,7 +434,7 @@ def test_event_gutter_inspection_filters_and_epoch_selection(page, dashboard_url
     set_range(last_time - 0.4, last_time + 0.4)
     hover_at("m.marks.at(-1)", 8)
     shading = re.compile(
-        r"linear-gradient.*rgba\(255, 255, 255, 0.5\).*rgba\(0, 0, 0, 0.5\).*rgba\(255, 255, 255, 0.5\)"
+        r"linear-gradient.*rgba\(255, 255, 255, 0.5\).*rgba\(0, 0, 0, 0.3\).*rgba\(255, 255, 255, 0.5\)"
     )
     expect(guide).to_have_css("background-image", shading)
     set_range(*initial_range)
@@ -447,15 +447,50 @@ def test_event_gutter_inspection_filters_and_epoch_selection(page, dashboard_url
             "background-image",
             shading,
         )
-    click_at("m.marks[0]")
-    expect(page.get_by_text("Choose an event", exact=True)).to_be_visible()
-    page.locator(".slick-row").filter(has_text="A · 2").first.click()
+    # Beyond both the label and duration bar, the gap belongs to the onset on its left.
+    gap = "[(m.marks[0][0]+m.marks.at(-1)[0])/2, m.marks[0][1]]"
+    hover_at(gap, 8)
+    expect(guide).to_have_css("background-image", shading)
+    click_at(gap)
+    chooser = page.get_by_text("Choose an event", exact=True)
+    expect(chooser).to_be_visible()
+    choice = page.locator(".slick-row").filter(has_text="A · 2").first
+    choice.hover()
+    expect(guide).to_have_css("background-image", shading)
+    chooser.hover()
+    expect(guide).to_be_hidden()
+    choice.click()
     expect(
         page.get_by_role("heading", name="Step A · 2 · Event 1", exact=True)
     ).to_be_visible()
     expect(page.get_by_text("eventlatency", exact=True)).to_be_hidden()
+    highlight = page.get_by_label("highlight even on EEG trace", exact=True)
+    expect(highlight).to_be_checked()
+    highlight.hover()
+    expect(guide).to_be_visible()
+    expect(guide).to_have_css("background-image", shading)
     page.get_by_text("Bottom", exact=True).click()
     expect(page.get_by_text("latency", exact=True)).to_be_visible()
+    highlight.uncheck()
+    expect(guide).to_be_hidden()
+    page.get_by_role("button", name="Close", exact=True).click()
+
+    click_at("m.marks.at(-1)")
+    page.locator(".slick-row").filter(has_text="B · 2").first.click()
+    expect(
+        page.get_by_role("heading", name="Step B · 2 · Event 3", exact=True)
+    ).to_be_visible()
+    highlight.hover()
+    expect(highlight).not_to_be_checked()
+    expect(guide).to_be_hidden()
+    highlight.check()
+    expect(guide).to_have_css("background-color", "rgba(0, 0, 0, 0.5)")
+    expect(guide).to_be_visible()
+    hover_at(gap, 8)
+    expect(guide).to_have_css("background-image", shading)
+    highlight.hover()
+    expect(guide).to_have_css("width", "1px")
+    highlight.uncheck()
     page.get_by_role("button", name="Close", exact=True).click()
 
     filters = page.get_by_role("group", name="Event types", exact=True)
@@ -516,3 +551,8 @@ def test_event_gutter_inspection_filters_and_epoch_selection(page, dashboard_url
         page.get_by_role("heading", name="Step A · 2 · Event 1", exact=True)
     ).to_be_visible()
     expect(page.get_by_text("eventlatency", exact=True)).to_be_hidden()
+    expect(highlight).not_to_be_checked()
+    highlight.hover()
+    expect(guide).to_be_hidden()
+    highlight.check()
+    expect(guide).to_be_visible()

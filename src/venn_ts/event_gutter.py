@@ -18,7 +18,9 @@ class EventGutter(Renderer):
     bands = List(Tuple(Float, Float, Int, Int, Int), default=[])
     lanes = List(String, default=[])
     types = List(String, default=[])
-    picked = List(Tuple(Int, Int), default=[])
+    picked = List(Tuple(Int, Int, Float, Float), default=[])
+    preview = List(Float, default=[])
+    pinned = List(Float, default=[])
     picked_epoch = List(Int, default=[])
     epoch = List(Int, default=[])
 

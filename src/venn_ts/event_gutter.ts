@@ -5,7 +5,7 @@ import * as p from "@bokehjs/core/properties"
 type Mark = [number, number, number, number, number]
 type EventSpan = [number, number, number, number, number, number]
 type Band = [number, number, number, number, number]
-type Hit = {left: number; right: number; marks: Mark[]}
+type Extent = [number, number]
 const rowHeight = 19
 
 function lowerBound(length: number, before: (i: number) => boolean): number {
@@ -70,7 +70,7 @@ export class EventGutterView extends RendererView {
     private barEnds: number[] = []
     private eventSpans = new Map<string, EventSpan[]>()
     private durationEnds: number[] = []
-    private hits = new Map<number, Hit[]>()
+    private hovered: Extent | null = null
     private hoverBand: Band | null = null
 
     override initialize(): void {
@@ -135,12 +135,17 @@ export class EventGutterView extends RendererView {
         this.connect(this.model.properties.marks.change, indexMarks)
         indexDurations()
         this.connect(this.model.properties.durations.change, indexDurations)
-        this.connect(this.model.change, () => {
+        for (const prop of [this.model.properties.preview, this.model.properties.pinned])
+            this.connect(prop.change, () => this.updateGuide())
+        const invalidate = () => {
             this.lastPaint = ""
             this.host.hidden = !this.model.visible
             this.clearHover()
             this.request_paint()
-        })
+        }
+        const {bands, lanes, types, visible, epoch, marks, durations} = this.model.properties
+        for (const prop of [bands, lanes, types, visible, epoch, marks, durations])
+            this.connect(prop.change, invalidate)
         this.connect(this.coordinates.x_source.change, () => this.clearHover())
     }
 
@@ -152,7 +157,8 @@ export class EventGutterView extends RendererView {
 
     private clearHover(): void {
         this.hoverBand = null
-        this.guide.style.display = "none"
+        this.hovered = null
+        this.updateGuide()
         this.surface.title = ""
     }
 
@@ -176,17 +182,22 @@ export class EventGutterView extends RendererView {
             if (click) this.model.picked_epoch = [side, epoch]
             return
         }
-        // The text and sigil are clickable too. Include neighbouring onsets
-        // inside the pointer tolerance without counting them as exact overlaps.
-        const hits = this.hits.get(lane) ?? []
+        const frame = this.plot_view.frame.bbox
+        if (x < frame.left || x > frame.right) return
+        const groups = this.rows.get(lane) ?? []
+        const screen = scale.s_compute
+        const next = lowerBound(groups.length, (i) => Math.floor(screen(groups[i][0][0])) <= x)
         const marks: Mark[] = []
-        for (
-            let i = lowerBound(hits.length, (i) => hits[i].right < x - 2);
-            i < hits.length && hits[i].left <= x + 2;
-            i++
-        ) {
-            marks.push(...hits[i].marks)
+        // Preserve the choice of near-coincident onsets when clicking a tick.
+        if (click) {
+            for (
+                let i = lowerBound(groups.length, (i) => screen(groups[i][0][0]) < x - 2);
+                i < groups.length && screen(groups[i][0][0]) <= x + 2;
+                i++
+            )
+                marks.push(...groups[i])
         }
+        if (!marks.length && next > 0) marks.push(...groups[next - 1])
         let span: EventSpan | undefined
         const localY = e.clientY - rect.top + this.host.scrollTop - lane * rowHeight
         if (localY >= 15 && localY < 19) {
@@ -208,32 +219,53 @@ export class EventGutterView extends RendererView {
         const nearest = marks.reduce((a, b) =>
             Math.abs(a[0] - time) <= Math.abs(b[0] - time) ? a : b,
         )
-        span ??= this.eventSpans
-            .get(`${nearest[2]}:${nearest[3]}`)
-            ?.find(([a, b]) => a <= nearest[0] && nearest[0] < b)
+        const extent = (mark: Mark): Extent => {
+            const piece = this.eventSpans
+                .get(`${mark[2]}:${mark[3]}`)
+                ?.find(([a, b]) => a <= mark[0] && mark[0] < b)
+            return piece ? [piece[0], piece[1]] : [mark[0], mark[0]]
+        }
+        this.hovered = span ? [span[0], span[1]] : extent(nearest)
+        this.updateGuide()
+        this.surface.title = marks
+            .map((m) => `${"ABC"[m[2]]} · ${this.model.types[m[4]]}`)
+            .join("\n")
+        if (click) this.model.picked = marks.map((m) => [m[2], m[3], ...extent(m)])
+    }
+
+    private updateGuide(): void {
+        const extent =
+            this.hovered ?? (this.model.preview.length ? this.model.preview : this.model.pinned)
+        if (!extent.length) {
+            this.guide.style.display = "none"
+            return
+        }
+        const scale = this.coordinates.x_scale
         const frame = this.plot_view.frame.bbox
-        let left = Math.max(frame.left, scale.compute(span?.[0] ?? nearest[0])),
+        let left = scale.compute(extent[0]),
             width = 1,
             background = "rgba(0,0,0,0.5)"
-        if (span != null && scale.compute(span[1]) - scale.compute(span[0]) > 1) {
+        if (scale.compute(extent[1]) - left > 1) {
             left = frame.left
             width = frame.width
-            const a = Math.max(0, scale.compute(span[0]) - left)
-            const b = Math.min(width, scale.compute(span[1]) - left)
-            background = `linear-gradient(to right,rgba(255,255,255,0.5) ${a}px,rgba(0,0,0,0.5) ${a}px,rgba(0,0,0,0.5) ${b}px,rgba(255,255,255,0.5) ${b}px)`
+            const a = Math.max(0, scale.compute(extent[0]) - left)
+            const b = Math.min(width, scale.compute(extent[1]) - left)
+            background = `linear-gradient(to right,rgba(255,255,255,0.5) ${a}px,rgba(0,0,0,0.3) ${a}px,rgba(0,0,0,0.3) ${b}px,rgba(255,255,255,0.5) ${b}px)`
         }
+        // An EEGLAB cut may precede the first sample by half a sample.
+        if (
+            extent[0] < this.model.domain_start &&
+            this.coordinates.x_source.start <= this.model.domain_start
+        )
+            left = frame.left
         Object.assign(this.guide.style, {
-            display: "block",
+            display: left + width < frame.left || left > frame.right ? "none" : "block",
             background,
             width: `${width}px`,
             left: `${left}px`,
             top: `${frame.top}px`,
             height: `${frame.height}px`,
         })
-        this.surface.title = marks
-            .map((m) => `${"ABC"[m[2]]} · ${this.model.types[m[4]]}`)
-            .join("\n")
-        if (click) this.model.picked = marks.map((m) => [m[2], m[3]])
     }
 
     protected override _paint(_ctx: Context2d): void {
@@ -243,6 +275,7 @@ export class EventGutterView extends RendererView {
     private draw(): void {
         if (!this.host.isConnected) this.plot_view.shadow_el.append(this.host, this.guide)
         this.host.hidden = !this.model.visible
+        this.updateGuide()
         if (this.host.hidden) return
         const frame = this.plot_view.frame.bbox
         const total = this.model.lanes.length * rowHeight
@@ -287,7 +320,6 @@ export class EventGutterView extends RendererView {
         const visible = (lane: number) =>
             (lane + 1) * rowHeight > this.host.scrollTop &&
             lane * rowHeight < this.host.scrollTop + h
-        this.hits.clear()
         for (const [lane, label] of this.model.lanes.entries()) {
             if (!visible(lane)) continue
             ctx.fillStyle = "#374151"
@@ -341,8 +373,6 @@ export class EventGutterView extends RendererView {
                     ? 0
                     : lowerBound(groups.length, (i) => groups[i][0][0] < low)
             const y = lane * rowHeight
-            const hits: Hit[] = []
-            this.hits.set(lane, hits)
             ctx.fillStyle = "#374151"
             for (let i = lo; i < groups.length && groups[i][0][0] <= high; i++) {
                 const group = groups[i]
@@ -352,7 +382,6 @@ export class EventGutterView extends RendererView {
                         ? Math.min(frame.right, screen(groups[i + 1][0][0]))
                         : frame.right
                 ctx.fillRect(x, y + 2, 1, 14)
-                let end = x
                 const space = next - x - 4
                 if (space >= 3) {
                     const text = eventLabel(
@@ -362,10 +391,8 @@ export class EventGutterView extends RendererView {
                     )
                     if (text) {
                         ctx.fillText(text, x + 2, y + 9)
-                        end = x + 2 + ctx.measureText(text).width
                     }
                 }
-                hits.push({left: x, right: end, marks: group})
             }
         }
         ctx.restore()
@@ -381,7 +408,9 @@ export namespace EventGutter {
         bands: p.Property<Band[]>
         lanes: p.Property<string[]>
         types: p.Property<string[]>
-        picked: p.Property<[number, number][]>
+        picked: p.Property<[number, number, number, number][]>
+        preview: p.Property<number[]>
+        pinned: p.Property<number[]>
         picked_epoch: p.Property<number[]>
         epoch: p.Property<number[]>
     }
@@ -399,7 +428,9 @@ export class EventGutter extends Renderer {
             bands: [List(Tuple(Float, Float, Int, Int, Int)), []],
             lanes: [List(Str), []],
             types: [List(Str), []],
-            picked: [List(Tuple(Int, Int)), []],
+            picked: [List(Tuple(Int, Int, Float, Float)), []],
+            preview: [List(Float), []],
+            pinned: [List(Float), []],
             picked_epoch: [List(Int), []],
             epoch: [List(Int), []],
         }))
