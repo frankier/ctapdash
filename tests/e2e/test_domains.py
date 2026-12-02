@@ -208,7 +208,7 @@ def test_pager_gutter_overlap_and_hover_priority(page, dashboard_url):
         page.evaluate(
             f"""() => {MODELS}.find(m => m.name === 'comparison-plot' && Bokeh.index.find_one(m) != null).min_border_top"""
         )
-        == 29 + 19  # Pager gutter plus the default shared event row.
+        == 29 + 3 * 19  # Shared events and two overlapping epoch strips.
     )
 
 
@@ -319,6 +319,10 @@ def test_shared_marker_strip_and_loading_overlay(page, dashboard_url):
                 markers: markers.length, labels: markers.flatMap(m => m.labels)}};
         }}""")
 
+    page.get_by_label("Show epoch selector").uncheck()
+    page.wait_for_function(
+        f"() => {MODELS}.find(m => m.name === 'comparison-plot').min_border_top === 48"
+    )
     initial = geometry()
     choose(page, "domain-mode", "intersection")
     shared = geometry()
@@ -356,7 +360,8 @@ def test_shared_marker_strip_and_loading_overlay(page, dashboard_url):
         return m?.ready && m.segment_counts.length === 1;
     }}""")
     assert geometry()["top"] == pytest.approx(initial["top"], abs=1)
-    expect(page.get_by_label("Show all (and only)", exact=False)).to_be_disabled()
+    expect(page.get_by_label("Filter events by epoch")).to_be_disabled()
+    expect(page.get_by_role("group", name="Epochs", exact=True)).to_be_hidden()
 
 
 def test_event_gutter_inspection_filters_and_epoch_selection(page, dashboard_url):
@@ -364,14 +369,27 @@ def test_event_gutter_inspection_filters_and_epoch_selection(page, dashboard_url
     surface = page.locator(".event-gutter canvas")
     show = page.get_by_label("Show events", exact=True)
     expect(show).to_be_checked()
+    selector = page.get_by_role("group", name="Epochs", exact=True).get_by_label(
+        "Show epoch selector"
+    )
+    expect(selector).to_be_checked()
     show.uncheck()
+    expect(surface).to_be_visible()
+    selector.uncheck()
     expect(surface).to_be_hidden()
     show.check()
     expect(surface).to_be_visible()
 
+    step_filter = page.get_by_role("group", name="Show step sets", exact=True)
+    rough = step_filter.get_by_role("checkbox", name="2_rough_clean")
+    gutter = f"{MODELS}.find(m => m.type === 'venn_ts.event_gutter.EventGutter' && Bokeh.index.find_one(m))"
+    rough.uncheck()
+    page.wait_for_function(f"() => ({gutter}).marks.length === 0")
+    rough.check()
+    page.wait_for_function(f"() => ({gutter}).marks.some(m=>m[2]===1)")
     # Two copies of the same step guarantee exact coincident onsets.
     choose(page, "step-a", "2")
-    gutter = f"{MODELS}.find(m => m.type === 'venn_ts.event_gutter.EventGutter' && Bokeh.index.find_one(m))"
+    expect(step_filter.get_by_role("checkbox")).to_have_count(1)
 
     def click_at(expression):
         page.wait_for_function(f"() => ({gutter}).marks.length > 0")
@@ -388,12 +406,17 @@ def test_event_gutter_inspection_filters_and_epoch_selection(page, dashboard_url
     click_at("m.marks[0]")
     expect(page.get_by_text("Choose an event", exact=True)).to_be_visible()
     page.locator(".slick-row").first.click()
-    expect(page.get_by_role("heading", name="Epoch 1", exact=True)).to_be_visible()
+    expect(
+        page.get_by_role("heading", name="Step A · 2 · Event 1", exact=True)
+    ).to_be_visible()
+    expect(page.get_by_text("eventlatency", exact=True)).to_be_hidden()
     page.get_by_text("Bottom", exact=True).click()
-    expect(page.get_by_text("eventlatency", exact=True)).to_be_visible()
+    expect(page.get_by_text("latency", exact=True)).to_be_visible()
     page.get_by_role("button", name="Close", exact=True).click()
 
-    page.get_by_label("event", exact=True).uncheck()
+    page.get_by_role("group", name="Event types", exact=True).get_by_label(
+        "event", exact=True
+    ).uncheck()
     page.wait_for_function(f"() => ({gutter}).marks.length === 0")
     page.get_by_label("event", exact=True).check()
     for facet in ("step", "type", "shared"):
@@ -408,11 +431,29 @@ def test_event_gutter_inspection_filters_and_epoch_selection(page, dashboard_url
             f"() => ({gutter}).lanes[0] === "
             + {"step": "'A'", "type": "'event'", "shared": "''"}[facet]
         )
-    page.get_by_label("Show all (and only)", exact=False).check()
+    selector.check()
+    page.wait_for_function(f"() => ({gutter}).bands.length > 0")
+    count = page.evaluate(f"() => ({gutter}).marks.length")
+    click_at("((b) => [(b[0]+b[1])/2,b[2]])(m.bands[0])")
+    expect(page.get_by_text("eventlatency", exact=True)).to_be_visible()
+    assert page.evaluate(f"() => ({gutter}).marks.length") == count
+    selector.uncheck()
+    page.get_by_label("Filter events by epoch").check()
+    expect(selector).to_be_checked()
     page.wait_for_function(f"() => ({gutter}).bands.length > 0")
     click_at("((b) => [(b[0]+b[1])/2,b[2]])(m.bands[0])")
     page.wait_for_function(
         f"() => ({gutter}).epoch.length === 2 && ({gutter}).marks.length === 1"
     )
+    expect(
+        page.get_by_role("heading", name="Step A · 2 · Epoch 1", exact=True)
+    ).to_be_visible()
+    expect(page.get_by_text("eventlatency", exact=True)).to_be_visible()
+    page.get_by_role("button", name="Close", exact=True).click()
+    click_at("((b) => [(b[0]+b[1])/2,b[2]])(m.bands[0])")
+    expect(page.get_by_text("eventlatency", exact=True)).to_be_visible()
     click_at("m.marks[0]")
-    expect(page.get_by_role("heading", name="Epoch 1", exact=True)).to_be_visible()
+    expect(
+        page.get_by_role("heading", name="Step A · 2 · Event 1", exact=True)
+    ).to_be_visible()
+    expect(page.get_by_text("eventlatency", exact=True)).to_be_hidden()

@@ -291,7 +291,6 @@ def _build_comparison(doc, dataset, stats):
     )
     epoch_toggle = checkbox(
         "Show epoch starts",
-        visible=False,
         name="epoch-starts-toggle",
     )
     epoch_preferences = {"union": False, "intersection": True}
@@ -411,10 +410,7 @@ def _build_comparison(doc, dataset, stats):
     )
     x_axis_group = control_group(
         title="X-axis",
-        child=column(
-            domain_mode,
-            epoch_toggle,
-        ),
+        child=column(domain_mode),
         margin=(5, 0),
         width_policy="max",
     )
@@ -422,10 +418,14 @@ def _build_comparison(doc, dataset, stats):
 
     event_inspector = EventInspector(plot_holder)
     event_controls = EventControls(event_inspector)
+    epochs_group = control_group(
+        "Epochs", column(epoch_toggle, event_controls.selector), visible=False
+    )
     controls_sidebar = column(
         markers_group,
         y_axis_group,
         x_axis_group,
+        epochs_group,
         event_controls.group,
         width_policy="max",
         margin=(0, 0, 0, 5),
@@ -603,7 +603,7 @@ def _build_comparison(doc, dataset, stats):
             if current_pair[0] != pair:
                 epoch_choices.clear()
                 current_pair[0] = pair
-            epoch_toggle.visible = any(source.is_epoched for source in sources)
+            epochs_group.visible = any(source.is_epoched for source in sources)
             domain = ComparisonDomain(sources, domain_mode.value, epoch_choices)
             common = domain.sample_count
             common_channels = [

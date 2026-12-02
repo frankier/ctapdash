@@ -151,7 +151,7 @@ export class EventGutterView extends RendererView {
         if (this.hoverBand != null) {
             const [, , , side, epoch] = this.hoverBand
             this.surface.title = `Step ${"ABC"[side]}, epoch ${epoch + 1}`
-            if (click) this.model.epoch = [side, epoch]
+            if (click) this.model.picked_epoch = [side, epoch]
             return
         }
         // The text and sigil are clickable too. Include neighbouring onsets
@@ -328,6 +328,7 @@ export namespace EventGutter {
         lanes: p.Property<string[]>
         types: p.Property<string[]>
         picked: p.Property<[number, number][]>
+        picked_epoch: p.Property<number[]>
         epoch: p.Property<number[]>
     }
 }
@@ -345,6 +346,7 @@ export class EventGutter extends Renderer {
             lanes: [List(Str), []],
             types: [List(Str), []],
             picked: [List(Tuple(Int, Int)), []],
+            picked_epoch: [List(Int), []],
             epoch: [List(Int), []],
         }))
     }

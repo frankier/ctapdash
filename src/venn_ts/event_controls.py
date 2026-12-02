@@ -99,7 +99,7 @@ class EventInspector:
 
     def show_matches(self):
         self.back.visible = False
-        values = dict(step=[], event=[], type=[], latency=[], epoch=[])
+        values = dict(step=[], event=[], type=[], latency=[])
         for step, index, data in self.matches:
             record = data.rows[index]
             for key, value in zip(
@@ -109,7 +109,6 @@ class EventInspector:
                     index + 1,
                     record["type"],
                     record["latency"],
-                    record.get("epoch", ""),
                 ),
                 strict=True,
             ):
@@ -131,16 +130,31 @@ class EventInspector:
     def detail(self, choice):
         step, index, data = self.matches[choice]
         record = data.rows[index]
-        html = fields(f"Step {step} · Event {index + 1}", record)
-        for key, title, records in (
-            ("epoch", "Epoch", data.epochs),
-            ("urevent", "Original event", data.originals),
-        ):
-            ref = reference(record.get(key), len(records))
-            if ref is not None:
-                html += fields(f"{title} {ref + 1}", records[ref])
+        html = fields(
+            f"Step {step} · Event {index + 1}",
+            {k: v for k, v in record.items() if k != "epoch"},
+        )
+        ref = reference(record.get("urevent"), len(data.originals))
+        if ref is not None:
+            html += fields(f"Original event {ref + 1}", data.originals[ref])
         self.back.visible = len(self.matches) > 1
         self.body.children = [Div(text=html, sizing_mode="stretch_width")]
+
+    def open_epoch(self, step, source, epoch):
+        self.matches = []
+        self.back.visible = False
+        epochs = source.recording.event_metadata.epochs
+        record = epochs[epoch] if epoch < len(epochs) else {}
+        segment = source.segments[epoch]
+        html = fields(
+            f"Step {step} · Epoch {epoch + 1}",
+            {
+                "Source segment start (s)": segment.time_start,
+                "Samples": segment.sample_count,
+            },
+        ) + fields("Epoch fields", record)
+        self.body.children = [Div(text=html, sizing_mode="stretch_width")]
+        self.panel.visible = True
 
 
 class EventControls:
@@ -156,19 +170,29 @@ class EventControls:
             ],
             value="shared",
         )
-        self.only_epoch = checkbox(
-            "Show all (and only) events belonging to the selected epoch", disabled=True
-        )
+        self.only_epoch = checkbox("Filter events by epoch", disabled=True)
+        self.selector = checkbox("Show epoch selector", checked=True)
+        self.step_sets = CheckboxGroup(labels=[], active=[])
+        self.hidden_steps = set()
         self.types = CheckboxGroup(labels=[], active=[], name="event-types")
         self.group = control_group(
-            "Events", column(self.show, self.facet, self.only_epoch, self.types)
+            "Events",
+            column(
+                self.show,
+                self.facet,
+                self.only_epoch,
+                control_group("Show step sets", self.step_sets),
+                control_group("Event types", self.types),
+            ),
         )
         self.domain = None
         self.steps = ()
         self.excluded = set()
         self.show.on_change("active", self.changed)
         self.facet.on_change("value", self.changed)
-        self.only_epoch.on_change("active", self.changed)
+        self.only_epoch.on_change("active", self.filter_epoch)
+        self.selector.on_change("active", self.toggle_selector)
+        self.step_sets.on_change("active", self.filter_steps)
         self.types.on_change("active", self.filter_types)
 
     def detach(self):
@@ -186,6 +210,16 @@ class EventControls:
         self.only_epoch.disabled = not any(s.is_epoched for s in domain.sources)
         if self.only_epoch.disabled:
             self.only_epoch.active = []
+        self.unique_steps = list(dict.fromkeys(steps))
+        self.step_sets.labels = [
+            domain.sources[steps.index(step)].path.parent.name
+            for step in self.unique_steps
+        ]
+        self.step_sets.active = [
+            i
+            for i, step in enumerate(self.unique_steps)
+            if step not in self.hidden_steps
+        ]
         labels = sorted(
             {
                 str(r["type"])
@@ -196,7 +230,7 @@ class EventControls:
         self.types.labels = labels
         self.types.active = [i for i, t in enumerate(labels) if t not in self.excluded]
         self.domain = domain
-        self.gutter.on_change("epoch", self.changed)
+        self.gutter.on_change("picked_epoch", self.inspect_epoch)
         self.gutter.on_change("picked", self.inspect)
         self.refresh()
 
@@ -204,6 +238,41 @@ class EventControls:
         if picked and self.domain:
             self.inspector.open(self.domain.sources, self.steps, picked)
             self.gutter.picked = []
+
+    def inspect_epoch(self, attr, old, pick):
+        if not self.domain or len(pick) != 2:
+            return
+        side, epoch = pick
+        if 0 <= side < len(self.steps):
+            source = self.domain.sources[side]
+            if source.is_epoched and 0 <= epoch < len(source.segments):
+                self.gutter.epoch = pick
+                self.inspector.open_epoch(
+                    f"{'ABC'[side]} · {self.steps[side]}", source, epoch
+                )
+                if enabled(self.only_epoch):
+                    self.refresh()
+        self.gutter.picked_epoch = []
+
+    def filter_epoch(self, attr, old, new):
+        if new and not enabled(self.selector):
+            self.selector.active = [0]
+        else:
+            self.refresh()
+
+    def toggle_selector(self, attr, old, new):
+        if not new and enabled(self.only_epoch):
+            self.only_epoch.active = []
+        else:
+            self.refresh()
+
+    def filter_steps(self, attr, old, new):
+        if self.domain is not None:
+            self.hidden_steps.difference_update(self.unique_steps)
+            self.hidden_steps.update(
+                step for i, step in enumerate(self.unique_steps) if i not in new
+            )
+            self.refresh()
 
     def filter_types(self, attr, old, new):
         if self.domain is not None:
@@ -220,16 +289,23 @@ class EventControls:
         if self.domain is None:
             return
         show = enabled(self.show)
-        self.gutter.visible = show
+        picker = enabled(self.selector) and not self.only_epoch.disabled
+        sides = (
+            [i for i, step in enumerate(self.steps) if step not in self.hidden_steps]
+            if show
+            else []
+        )
+        self.gutter.visible = show or picker
         height = 0
-        if show:
-            picker = enabled(self.only_epoch)
-            if not picker and self.gutter.epoch:
-                self.gutter.epoch = []
-                return
+        if self.gutter.visible:
             types = [self.types.labels[i] for i in self.types.active]
             marks, durations, bands, lanes = project(
-                self.domain, self.facet.value, types, picker, self.gutter.epoch
+                self.domain,
+                self.facet.value,
+                types,
+                picker,
+                self.gutter.epoch if enabled(self.only_epoch) else [],
+                sides=sides,
             )
             self.gutter.update(
                 marks=marks, durations=durations, bands=bands, lanes=lanes, types=types

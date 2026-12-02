@@ -19,14 +19,18 @@ class EventGutter(Renderer):
     lanes = List(String, default=[])
     types = List(String, default=[])
     picked = List(Tuple(Int, Int), default=[])
+    picked_epoch = List(Int, default=[])
     epoch = List(Int, default=[])
 
 
-def project(domain, facet, types, epoch_picker, selected):
+def project(domain, facet, types, epoch_picker, selected, *, sides=None):
     type_index = {label: i for i, label in enumerate(types)}
-    lanes = {"shared": [""], "step": list("ABC"[: len(domain.sources)]), "type": types}[
+    sides = list(range(len(domain.sources))) if sides is None else sides
+    lanes = {"shared": [""], "step": ["ABC"[s] for s in sides], "type": types}[
         facet
     ].copy()
+    if not sides:
+        lanes = []
     marks = []
     durations = []
     intervals = defaultdict(list)
@@ -42,6 +46,8 @@ def project(domain, facet, types, epoch_picker, selected):
                         pieces[-1][1] = stop
                     else:
                         pieces.append([start, stop])
+            if side not in sides:
+                continue
             epoch = segment.selected(side)
             if selected:
                 if side != selected[0] or selected[1] not in choices:
@@ -66,7 +72,13 @@ def project(domain, facet, types, epoch_picker, selected):
                 kind = type_index.get(str(record["type"]))
                 if kind is None:
                     continue
-                lane = side if facet == "step" else kind if facet == "type" else 0
+                lane = (
+                    sides.index(side)
+                    if facet == "step"
+                    else kind
+                    if facet == "type"
+                    else 0
+                )
 
                 duration = number(record.get("duration")) or 0
                 if types[kind] == "boundary":
