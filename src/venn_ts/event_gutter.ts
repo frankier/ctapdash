@@ -212,15 +212,15 @@ export class EventGutterView extends RendererView {
             .get(`${nearest[2]}:${nearest[3]}`)
             ?.find(([a, b]) => a <= nearest[0] && nearest[0] < b)
         const frame = this.plot_view.frame.bbox
-        let left = Math.max(frame.left, scale.compute(nearest[0])),
+        let left = Math.max(frame.left, scale.compute(span?.[0] ?? nearest[0])),
             width = 1,
             background = "rgba(0,0,0,0.5)"
-        if (span != null) {
+        if (span != null && scale.compute(span[1]) - scale.compute(span[0]) > 1) {
             left = frame.left
             width = frame.width
             const a = Math.max(0, scale.compute(span[0]) - left)
             const b = Math.min(width, scale.compute(span[1]) - left)
-            background = `linear-gradient(to right,rgba(255,255,255,0.5) ${a}px,transparent ${a}px,transparent ${b}px,rgba(255,255,255,0.5) ${b}px)`
+            background = `linear-gradient(to right,rgba(255,255,255,0.5) ${a}px,rgba(0,0,0,0.5) ${a}px,rgba(0,0,0,0.5) ${b}px,rgba(255,255,255,0.5) ${b}px)`
         }
         Object.assign(this.guide.style, {
             display: "block",

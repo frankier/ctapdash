@@ -12,6 +12,7 @@ from bokeh.models import (
     ColumnDataSource,
     DataTable,
     Div,
+    InlineStyleSheet,
     Select,
     TableColumn,
 )
@@ -158,6 +159,10 @@ class EventInspector:
         self.panel.visible = True
 
 
+class EventTypeTable(DataTable):
+    """Let every cell activate its row's native selection checkbox."""
+
+
 class EventControls:
     def __init__(self, inspector):
         self.inspector = inspector
@@ -176,7 +181,7 @@ class EventControls:
         self.step_sets = CheckboxGroup(labels=[], active=[])
         self.hidden_steps = set()
         self.types = ColumnDataSource(data=dict(count=[], label=[]))
-        self.type_table = DataTable(
+        self.type_table = EventTypeTable(
             source=self.types,
             columns=[
                 TableColumn(field="count", title="Event count", width=43),
@@ -192,8 +197,13 @@ class EventControls:
             margin=0,
             name="event-types",
         )
-        select_all = Button(label="Select all", width_policy="min", margin=0)
-        select_none = Button(label="Select none", width_policy="min", margin=0)
+        button_options = dict(
+            width_policy="min",
+            margin=0,
+            stylesheets=[InlineStyleSheet(css=".bk-btn { padding: 1px 5px; }")],
+        )
+        select_all = Button(label="Select all", **button_options)
+        select_none = Button(label="Select none", **button_options)
         select_all.on_click(
             lambda: self.types.selected.update(
                 indices=list(range(len(self.types.data["label"])))
@@ -210,7 +220,7 @@ class EventControls:
                 control_group(
                     "Event types",
                     column(
-                        row(select_all, select_none, spacing=2),
+                        row(select_all, select_none, spacing=4, margin=(0, 0, 6, 0)),
                         self.type_table,
                         width_policy="max",
                     ),

@@ -416,6 +416,28 @@ def test_event_gutter_inspection_filters_and_epoch_selection(page, dashboard_url
     guide = page.locator(".event-hover-guide")
     hover_at("m.marks.at(-1)", 8)
     expect(guide).to_have_css("background-color", "rgba(0, 0, 0, 0.5)")
+    expect(guide).to_have_css("width", "1px")
+    # The last event spans 0.2 samples. Magnifying the same onset makes
+    # the duration resolvable in screen pixels.
+    plot = (
+        f"{MODELS}.find(m => m.name === 'comparison-plot' && Bokeh.index.find_one(m))"
+    )
+    initial_range = state(page)["range"]
+    last_time = page.evaluate(f"() => ({gutter}).marks.at(-1)[0]")
+
+    def set_range(start, end):
+        page.evaluate(
+            f"([start,end]) => ({plot}).x_range.setv({{start,end}})", [start, end]
+        )
+        ready(page)
+
+    set_range(last_time - 0.4, last_time + 0.4)
+    hover_at("m.marks.at(-1)", 8)
+    shading = re.compile(
+        r"linear-gradient.*rgba\(255, 255, 255, 0.5\).*rgba\(0, 0, 0, 0.5\).*rgba\(255, 255, 255, 0.5\)"
+    )
+    expect(guide).to_have_css("background-image", shading)
+    set_range(*initial_range)
     for expression, offset in [
         ("m.marks[0]", 8),
         ("[(m.durations[0][0]+m.durations[0][1])/2,m.durations[0][2]]", 17),
@@ -423,7 +445,7 @@ def test_event_gutter_inspection_filters_and_epoch_selection(page, dashboard_url
         hover_at(expression, offset)
         expect(guide).to_have_css(
             "background-image",
-            re.compile(r"linear-gradient.*rgba\(255, 255, 255, 0.5\)"),
+            shading,
         )
     click_at("m.marks[0]")
     expect(page.get_by_text("Choose an event", exact=True)).to_be_visible()
@@ -438,9 +460,19 @@ def test_event_gutter_inspection_filters_and_epoch_selection(page, dashboard_url
 
     filters = page.get_by_role("group", name="Event types", exact=True)
     rows = filters.locator(".slick-row")
+    bulk_button = filters.get_by_role("button", name="Select all")
+    expect(bulk_button).to_have_css("padding", "1px 5px")
+    bounds = bulk_button.bounding_box()
+    assert rows.first.bounding_box()["y"] >= bounds["y"] + bounds["height"] + 6
     expect(rows).to_have_count(2)
     expect(rows.nth(0).locator(".slick-cell")).to_have_text(["", "2", "event"])
     expect(rows.nth(1).locator(".slick-cell")).to_have_text(["", "1", "blink"])
+    for cell in [2, 1]:
+        rows.nth(0).locator(".slick-cell").nth(cell).click()
+        expect(rows.nth(0).locator("input")).not_to_be_checked()
+        expect(rows.nth(1).locator("input")).to_be_checked()
+        rows.nth(0).locator(".slick-cell").nth(cell).click()
+        expect(rows.nth(0).locator("input")).to_be_checked()
     rows.nth(0).locator("input").click()
     page.wait_for_function(f"() => ({gutter}).types.join() === 'blink'")
     filters.get_by_role("button", name="Select none").click()

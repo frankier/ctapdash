@@ -83,7 +83,7 @@ def write_dataset(directory):
         n_times=100,
         epoch_starts=[50, 100, 300],
         event_types=["event", "event", "blink"],
-        durations=[25, 0, 0],
+        durations=[25, 0, 0.2],
     )
     write_eeglab(
         root / "3_fine_clean",
