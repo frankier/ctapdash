@@ -41,7 +41,10 @@ def write_eeglab(tmp_path, n_epochs=1, *, stem=None, n_times=4, epoch_starts=Non
             ],
             names=["latency", "type", "epoch"],
         )
-        eeg["epoch"] = np.rec.fromarrays([["event"] * n_epochs], names=["eventtype"])
+        eeg["epoch"] = np.rec.fromarrays(
+            [["event"] * n_epochs, np.arange(n_epochs) + 1, np.zeros(n_epochs)],
+            names=["eventtype", "event", "eventlatency"],
+        )
     else:
         eeg["event"] = np.empty(0)
         eeg["epoch"] = np.empty(0)

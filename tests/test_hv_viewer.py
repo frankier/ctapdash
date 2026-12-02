@@ -67,7 +67,10 @@ def test_comparison_view_uses_one_webgl_figure_with_overlaid_layers(
         lambda *args: pytest.fail("Plot setup scanned extrema"),
     )
 
+    from ctapdash.io.eeglab.events import EventMetadata
+
     class FakeRecording:
+        event_metadata = EventMetadata([], [], [], {}, {})
         ch_names = [f"Ch{index}" for index in range(8)]
 
         def __init__(self, offset):

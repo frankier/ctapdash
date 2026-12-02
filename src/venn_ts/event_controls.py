@@ -1,0 +1,238 @@
+"""Event filters and the dockable, on-demand EEGLAB record inspector."""
+
+import json
+from html import escape
+
+import numpy as np
+from bokeh.layouts import column, row
+from bokeh.models import (
+    Button,
+    CheckboxGroup,
+    ColumnDataSource,
+    DataTable,
+    Div,
+    Select,
+    TableColumn,
+)
+from workingtitle.bokeh.panels import PlacementSelector
+from workingtitle.bokeh.widgets import checkbox, control_group, enabled
+
+from ctapdash.io.eeglab.events import reference
+from venn_ts.event_gutter import EventGutter, project
+
+
+def fields(title, record):
+    def serialize(value):
+        return (
+            value.tolist()
+            if isinstance(value, (np.ndarray, np.generic))
+            else str(value)
+        )
+
+    lines = []
+    for key, value in record.items():
+        text = (
+            value
+            if isinstance(value, str)
+            else json.dumps(value, default=serialize, ensure_ascii=False)
+        )
+        lines.append(
+            f"<tr><th align='left'>{escape(str(key))}</th><td>{escape(text)}</td></tr>"
+        )
+    return f"<h4>{escape(title)}</h4><table>{''.join(lines)}</table>"
+
+
+class EventInspector:
+    def __init__(self, plot_holder):
+        self.placement = PlacementSelector(
+            ("sidebar", "bottom"), name="event-placement"
+        )
+        close = Button(label="Close", width=65)
+        self.back = Button(label="Back to matching events", visible=False)
+        self.body = column(sizing_mode="stretch_width")
+        self.panel = column(
+            row(self.placement.widget, close),
+            self.back,
+            self.body,
+            visible=False,
+            width=320,
+            sizing_mode="stretch_height",
+            styles={"overflow": "auto", "overflow-wrap": "anywhere"},
+            name="event-inspector",
+        )
+        self.side = row(plot_holder, self.panel, sizing_mode="stretch_both")
+        self.layout = column(self.side, sizing_mode="stretch_both")
+        close.on_click(self.close)
+        self.back.on_click(self.show_matches)
+        self.placement.on_change(self.place)
+        self.matches = []
+
+    def place(self, placement):
+        if placement == "bottom":
+            self.side.children.remove(self.panel)
+            self.panel.update(width=None, height=230, sizing_mode="stretch_width")
+            self.layout.children.append(self.panel)
+        else:
+            self.layout.children.remove(self.panel)
+            self.panel.update(width=320, height=None, sizing_mode="stretch_height")
+            self.side.children.append(self.panel)
+
+    def close(self):
+        self.panel.visible = False
+        self.body.children = []
+        self.matches = []
+
+    def open(self, sources, steps, picked):
+        self.matches = []
+        for side, index in dict.fromkeys(map(tuple, picked)):
+            if not 0 <= side < len(sources):
+                continue
+            data = sources[side].recording.event_metadata
+            if 0 <= index < len(data.rows):
+                self.matches.append((f"{'ABC'[side]} · {steps[side]}", index, data))
+        if self.matches:
+            self.panel.visible = True
+            if len(self.matches) == 1:
+                self.detail(0)
+            else:
+                self.show_matches()
+
+    def show_matches(self):
+        self.back.visible = False
+        values = dict(step=[], event=[], type=[], latency=[], epoch=[])
+        for step, index, data in self.matches:
+            record = data.rows[index]
+            for key, value in zip(
+                values,
+                (
+                    step,
+                    index + 1,
+                    record["type"],
+                    record["latency"],
+                    record.get("epoch", ""),
+                ),
+                strict=True,
+            ):
+                values[key].append(str(value))
+        source = ColumnDataSource(values)
+        table = DataTable(
+            source=source,
+            columns=[TableColumn(field=k, title=k.capitalize()) for k in values],
+            index_position=None,
+            sizing_mode="stretch_width",
+            height=min(250, 32 + 28 * len(self.matches)),
+            editable=False,
+        )
+        source.selected.on_change(
+            "indices", lambda attr, old, new: self.detail(new[0]) if new else None
+        )
+        self.body.children = [Div(text="<b>Choose an event</b>"), table]
+
+    def detail(self, choice):
+        step, index, data = self.matches[choice]
+        record = data.rows[index]
+        html = fields(f"Step {step} · Event {index + 1}", record)
+        for key, title, records in (
+            ("epoch", "Epoch", data.epochs),
+            ("urevent", "Original event", data.originals),
+        ):
+            ref = reference(record.get(key), len(records))
+            if ref is not None:
+                html += fields(f"{title} {ref + 1}", records[ref])
+        self.back.visible = len(self.matches) > 1
+        self.body.children = [Div(text=html, sizing_mode="stretch_width")]
+
+
+class EventControls:
+    def __init__(self, inspector):
+        self.inspector = inspector
+        self.show = checkbox("Show events", checked=True)
+        self.facet = Select(
+            title="Facet events by",
+            options=[
+                ("shared", "Shared gutter"),
+                ("step", "Pipeline step"),
+                ("type", "Event type"),
+            ],
+            value="shared",
+        )
+        self.only_epoch = checkbox(
+            "Show all (and only) events belonging to the selected epoch", disabled=True
+        )
+        self.types = CheckboxGroup(labels=[], active=[], name="event-types")
+        self.group = control_group(
+            "Events", column(self.show, self.facet, self.only_epoch, self.types)
+        )
+        self.domain = None
+        self.steps = ()
+        self.excluded = set()
+        self.show.on_change("active", self.changed)
+        self.facet.on_change("value", self.changed)
+        self.only_epoch.on_change("active", self.changed)
+        self.types.on_change("active", self.filter_types)
+
+    def detach(self):
+        self.domain = None
+        self.inspector.close()
+
+    def attach(self, plot, domain, steps):
+        self.plot = plot
+        previous = self.gutter.epoch if self.steps == tuple(steps) else []
+        self.steps = tuple(steps)
+        self.gutter = EventGutter(
+            level="annotation", epoch=previous, domain_start=domain.start
+        )
+        plot.renderers.append(self.gutter)
+        self.only_epoch.disabled = not any(s.is_epoched for s in domain.sources)
+        if self.only_epoch.disabled:
+            self.only_epoch.active = []
+        labels = sorted(
+            {
+                str(r["type"])
+                for s in domain.sources
+                for r in s.recording.event_metadata.rows
+            }
+        )
+        self.types.labels = labels
+        self.types.active = [i for i, t in enumerate(labels) if t not in self.excluded]
+        self.domain = domain
+        self.gutter.on_change("epoch", self.changed)
+        self.gutter.on_change("picked", self.inspect)
+        self.refresh()
+
+    def inspect(self, attr, old, picked):
+        if picked and self.domain:
+            self.inspector.open(self.domain.sources, self.steps, picked)
+            self.gutter.picked = []
+
+    def filter_types(self, attr, old, new):
+        if self.domain is not None:
+            self.excluded.difference_update(self.types.labels)
+            self.excluded.update(
+                t for i, t in enumerate(self.types.labels) if i not in new
+            )
+            self.refresh()
+
+    def changed(self, attr, old, new):
+        self.refresh()
+
+    def refresh(self):
+        if self.domain is None:
+            return
+        show = enabled(self.show)
+        self.gutter.visible = show
+        height = 0
+        if show:
+            picker = enabled(self.only_epoch)
+            if not picker and self.gutter.epoch:
+                self.gutter.epoch = []
+                return
+            types = [self.types.labels[i] for i in self.types.active]
+            marks, durations, bands, lanes = project(
+                self.domain, self.facet.value, types, picker, self.gutter.epoch
+            )
+            self.gutter.update(
+                marks=marks, durations=durations, bands=bands, lanes=lanes, types=types
+            )
+            height = min(114, len(lanes) * 19)
+        self.plot.min_border_top = 29 + height

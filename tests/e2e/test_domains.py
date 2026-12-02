@@ -208,7 +208,7 @@ def test_pager_gutter_overlap_and_hover_priority(page, dashboard_url):
         page.evaluate(
             f"""() => {MODELS}.find(m => m.name === 'comparison-plot' && Bokeh.index.find_one(m) != null).min_border_top"""
         )
-        == 29
+        == 29 + 19  # Pager gutter plus the default shared event row.
     )
 
 
@@ -323,7 +323,7 @@ def test_shared_marker_strip_and_loading_overlay(page, dashboard_url):
     choose(page, "domain-mode", "intersection")
     shared = geometry()
     assert shared["top"] == pytest.approx(initial["top"], abs=1)
-    assert shared["gutter"] == 29
+    assert shared["gutter"] == 29 + 19
     assert shared["markers"] == 2
     assert "↶" in shared["labels"]
     assert "//" in shared["labels"]
@@ -356,3 +356,63 @@ def test_shared_marker_strip_and_loading_overlay(page, dashboard_url):
         return m?.ready && m.segment_counts.length === 1;
     }}""")
     assert geometry()["top"] == pytest.approx(initial["top"], abs=1)
+    expect(page.get_by_label("Show all (and only)", exact=False)).to_be_disabled()
+
+
+def test_event_gutter_inspection_filters_and_epoch_selection(page, dashboard_url):
+    open_viewer(page, dashboard_url)
+    surface = page.locator(".event-gutter canvas")
+    show = page.get_by_label("Show events", exact=True)
+    expect(show).to_be_checked()
+    show.uncheck()
+    expect(surface).to_be_hidden()
+    show.check()
+    expect(surface).to_be_visible()
+
+    # Two copies of the same step guarantee exact coincident onsets.
+    choose(page, "step-a", "2")
+    gutter = f"{MODELS}.find(m => m.type === 'venn_ts.event_gutter.EventGutter' && Bokeh.index.find_one(m))"
+
+    def click_at(expression):
+        page.wait_for_function(f"() => ({gutter}).marks.length > 0")
+        point = page.evaluate(f"""() => {{
+            const m = {gutter}, view = Bokeh.index.find_one(m);
+            const [time,lane] = {expression};
+            return {{x:view.coordinates.x_scale.compute(time),y:lane*19+9}};
+        }}""")
+        surface.hover(position=point)
+        if expression == "m.marks[0]":
+            expect(page.locator(".event-hover-guide")).to_be_visible()
+        surface.click(position=point)
+
+    click_at("m.marks[0]")
+    expect(page.get_by_text("Choose an event", exact=True)).to_be_visible()
+    page.locator(".slick-row").first.click()
+    expect(page.get_by_role("heading", name="Epoch 1", exact=True)).to_be_visible()
+    page.get_by_text("Bottom", exact=True).click()
+    expect(page.get_by_text("eventlatency", exact=True)).to_be_visible()
+    page.get_by_role("button", name="Close", exact=True).click()
+
+    page.get_by_label("event", exact=True).uncheck()
+    page.wait_for_function(f"() => ({gutter}).marks.length === 0")
+    page.get_by_label("event", exact=True).check()
+    for facet in ("step", "type", "shared"):
+        page.get_by_label("Facet events by").select_option(
+            label={
+                "step": "Pipeline step",
+                "type": "Event type",
+                "shared": "Shared gutter",
+            }[facet]
+        )
+        page.wait_for_function(
+            f"() => ({gutter}).lanes[0] === "
+            + {"step": "'A'", "type": "'event'", "shared": "''"}[facet]
+        )
+    page.get_by_label("Show all (and only)", exact=False).check()
+    page.wait_for_function(f"() => ({gutter}).bands.length > 0")
+    click_at("((b) => [(b[0]+b[1])/2,b[2]])(m.bands[0])")
+    page.wait_for_function(
+        f"() => ({gutter}).epoch.length === 2 && ({gutter}).marks.length === 1"
+    )
+    click_at("m.marks[0]")
+    expect(page.get_by_role("heading", name="Epoch 1", exact=True)).to_be_visible()

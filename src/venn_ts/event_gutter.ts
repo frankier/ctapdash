@@ -1,0 +1,351 @@
+import {Renderer, RendererView} from "@bokehjs/models/renderers/renderer"
+import type {Context2d} from "@bokehjs/core/util/canvas"
+import * as p from "@bokehjs/core/properties"
+
+type Mark = [number, number, number, number, number]
+type Band = [number, number, number, number, number]
+type Hit = {left: number; right: number; marks: Mark[]}
+const rowHeight = 19
+
+function lowerBound(length: number, before: (i: number) => boolean): number {
+    let lo = 0,
+        hi = length
+    while (lo < hi) {
+        const mid = (lo + hi) >>> 1
+        if (before(mid)) lo = mid + 1
+        else hi = mid
+    }
+    return lo
+}
+
+function sigil(name: string): string {
+    switch (name.toLowerCase()) {
+        case "boundary":
+            return "∕∕"
+        case "blink":
+            return "◉"
+        case "go":
+        case "nogo":
+        case "primer":
+        case "target":
+        case "fixation cross":
+            return "▴"
+        case "response":
+        case "cor_rsp":
+        case "slow_rsp":
+            return "◆"
+        default:
+            return "•"
+    }
+}
+
+function eventLabel(ctx: CanvasRenderingContext2D, names: string[], width: number): string {
+    let label = ""
+    for (const [i, name] of names.entries()) {
+        const candidate = label ? `${label}, ${name}` : name
+        const suffix = i + 1 < names.length ? "…" : ""
+        if (ctx.measureText(candidate + suffix).width > width) break
+        label = candidate
+        if (!suffix) return label
+    }
+    if (label) return label + "…"
+    const glyph = sigil(names[0])
+    if (names.length > 1) {
+        const counted = `${glyph} ${names.length}`
+        if (ctx.measureText(counted).width <= width) return counted
+    }
+    return ctx.measureText(glyph).width <= width ? glyph : ""
+}
+
+export class EventGutterView extends RendererView {
+    declare model: EventGutter
+    private host = document.createElement("div")
+    private spacer = document.createElement("div")
+    private surface = document.createElement("canvas")
+    private guide = document.createElement("div")
+    private lastPaint = ""
+    private rows = new Map<number, Mark[][]>()
+    private durationEnds: number[] = []
+    private hits = new Map<number, Hit[]>()
+    private hoverBand: Band | null = null
+
+    override initialize(): void {
+        super.initialize()
+        this.host.className = "event-gutter"
+        this.host.style.cssText =
+            "position:absolute;left:0;overflow:auto;scrollbar-width:thin;z-index:4;background:white"
+        this.surface.style.cssText = "position:sticky;top:0;display:block"
+        this.guide.className = "event-hover-guide"
+        this.guide.style.cssText =
+            "position:absolute;display:none;width:1px;background:#374151;pointer-events:none;z-index:4"
+        this.host.append(this.surface, this.spacer)
+        this.host.onscroll = () => {
+            this.clearHover()
+            this.draw()
+        }
+        this.surface.onpointermove = (e) => this.interact(e, false)
+        this.surface.onclick = (e) => this.interact(e, true)
+        this.host.onpointerleave = () => {
+            if (this.hoverBand != null) this.lastPaint = ""
+            this.clearHover()
+            this.draw()
+        }
+    }
+
+    override connect_signals(): void {
+        super.connect_signals()
+        const indexDurations = () => {
+            let end = -Infinity
+            this.durationEnds = this.model.durations.map((span) => (end = Math.max(end, span[1])))
+        }
+        const indexMarks = () => {
+            this.rows.clear()
+            for (const mark of this.model.marks) {
+                const lane = mark[1]
+                if (!this.rows.has(lane)) this.rows.set(lane, [])
+                const groups = this.rows.get(lane)!,
+                    last = groups.at(-1)
+                if (last != null && last[0][0] === mark[0]) last.push(mark)
+                else groups.push([mark])
+            }
+        }
+        indexMarks()
+        this.connect(this.model.properties.marks.change, indexMarks)
+        indexDurations()
+        this.connect(this.model.properties.durations.change, indexDurations)
+        this.connect(this.model.change, () => {
+            this.lastPaint = ""
+            this.host.hidden = !this.model.visible
+            this.clearHover()
+            this.request_paint()
+        })
+        this.connect(this.coordinates.x_source.change, () => this.clearHover())
+    }
+
+    override remove(): void {
+        this.host.remove()
+        this.guide.remove()
+        super.remove()
+    }
+
+    private clearHover(): void {
+        this.hoverBand = null
+        this.guide.style.display = "none"
+        this.surface.title = ""
+    }
+
+    private interact(e: MouseEvent, click: boolean): void {
+        const rect = this.surface.getBoundingClientRect()
+        const x = e.clientX - rect.left
+        const lane = Math.floor((e.clientY - rect.top + this.host.scrollTop) / rowHeight)
+        const scale = this.coordinates.x_scale
+        const time = scale.invert(x)
+        const previous = this.hoverBand
+        this.clearHover()
+        this.hoverBand =
+            this.model.bands.find(([a, b, l]) => lane == l && a <= time && time < b) ?? null
+        if (previous != this.hoverBand) {
+            this.lastPaint = ""
+            this.draw()
+        }
+        if (this.hoverBand != null) {
+            const [, , , side, epoch] = this.hoverBand
+            this.surface.title = `Step ${"ABC"[side]}, epoch ${epoch + 1}`
+            if (click) this.model.epoch = [side, epoch]
+            return
+        }
+        // The text and sigil are clickable too. Include neighbouring onsets
+        // inside the pointer tolerance without counting them as exact overlaps.
+        const hits = this.hits.get(lane) ?? []
+        const marks: Mark[] = []
+        for (
+            let i = lowerBound(hits.length, (i) => hits[i].right < x - 2);
+            i < hits.length && hits[i].left <= x + 2;
+            i++
+        ) {
+            marks.push(...hits[i].marks)
+        }
+        if (!marks.length) return
+        const nearest = marks.reduce((a, b) =>
+            Math.abs(a[0] - time) <= Math.abs(b[0] - time) ? a : b,
+        )
+        const frame = this.plot_view.frame.bbox
+        Object.assign(this.guide.style, {
+            display: "block",
+            left: `${Math.max(frame.left, scale.compute(nearest[0]))}px`,
+            top: `${frame.top}px`,
+            height: `${frame.height}px`,
+        })
+        this.surface.title = marks
+            .map((m) => `${"ABC"[m[2]]} · ${this.model.types[m[4]]}`)
+            .join("\n")
+        if (click) this.model.picked = marks.map((m) => [m[2], m[3]])
+    }
+
+    protected override _paint(_ctx: Context2d): void {
+        this.draw()
+    }
+
+    private draw(): void {
+        if (!this.host.isConnected) this.plot_view.shadow_el.append(this.host, this.guide)
+        this.host.hidden = !this.model.visible
+        if (this.host.hidden) return
+        const frame = this.plot_view.frame.bbox
+        const total = this.model.lanes.length * rowHeight
+        const h = Math.min(114, total)
+        const range = this.coordinates.x_source
+        const geometry = [
+            frame.left,
+            frame.right,
+            frame.top,
+            range.start,
+            range.end,
+            this.host.scrollTop,
+            window.devicePixelRatio,
+        ].join(",")
+        if (this.lastPaint == geometry) return
+        this.lastPaint = geometry
+        Object.assign(this.host.style, {
+            top: `${Math.max(0, frame.top - 28 - h)}px`,
+            width: `${frame.right}px`,
+            height: `${h}px`,
+        })
+        this.spacer.style.height = `${total - h}px`
+        const w = this.host.clientWidth
+        const ratio = window.devicePixelRatio || 1
+        if (
+            this.surface.width != Math.round(w * ratio) ||
+            this.surface.height != Math.round(h * ratio)
+        ) {
+            this.surface.width = Math.round(w * ratio)
+            this.surface.height = Math.round(h * ratio)
+            this.surface.style.width = `${w}px`
+            this.surface.style.height = `${h}px`
+        }
+        const ctx = this.surface.getContext("2d")!
+        ctx.setTransform(ratio, 0, 0, ratio, 0, 0)
+        ctx.clearRect(0, 0, w, h)
+        ctx.translate(0, -this.host.scrollTop)
+        ctx.font = "11px sans-serif"
+        ctx.textBaseline = "middle"
+        const scale = this.coordinates.x_scale,
+            screen = scale.s_compute
+        const visible = (lane: number) =>
+            (lane + 1) * rowHeight > this.host.scrollTop &&
+            lane * rowHeight < this.host.scrollTop + h
+        this.hits.clear()
+        for (const [lane, label] of this.model.lanes.entries()) {
+            if (!visible(lane)) continue
+            ctx.fillStyle = "#374151"
+            ctx.fillText(label, 2, lane * rowHeight + 9, Math.max(1, frame.left - 4))
+        }
+        ctx.save()
+        ctx.beginPath()
+        ctx.rect(frame.left, this.host.scrollTop, frame.width, h)
+        ctx.clip()
+        for (const band of this.model.bands) {
+            const [a, b, lane, side, epoch] = band
+            if (!visible(lane)) continue
+            const left = screen(a),
+                right = screen(b)
+            if (right < frame.left || left > frame.right) continue
+            ctx.fillStyle =
+                this.model.epoch[0] == side && this.model.epoch[1] == epoch
+                    ? "#888"
+                    : this.hoverBand == band
+                      ? "#aaa"
+                      : epoch % 2
+                        ? "#e5e7eb"
+                        : "#fff"
+            ctx.fillRect(left, lane * rowHeight + 2, right - left, 14)
+            ctx.strokeStyle = "#aaa"
+            ctx.strokeRect(left, lane * rowHeight + 2, right - left, 14)
+            if (right - left > 32) {
+                ctx.fillStyle = "#222"
+                ctx.fillText(String(epoch + 1), left + 3, lane * rowHeight + 9)
+            }
+        }
+        // Marks are sorted once when the comparison changes. Skip offscreen
+        // events by binary search; zooming and panning do not contact Python.
+        const low = scale.invert(frame.left),
+            high = scale.invert(frame.right)
+        ctx.fillStyle = "#94a3b8"
+        const spans = this.model.durations
+        for (
+            let i = lowerBound(spans.length, (i) => this.durationEnds[i] <= low);
+            i < spans.length && spans[i][0] <= high;
+            i++
+        ) {
+            const [a, b, lane] = spans[i]
+            if (visible(lane))
+                ctx.fillRect(screen(a), lane * rowHeight + 16, screen(b) - screen(a), 2)
+        }
+        for (const [lane, groups] of this.rows) {
+            if (!visible(lane)) continue
+            const lo =
+                low <= this.model.domain_start
+                    ? 0
+                    : lowerBound(groups.length, (i) => groups[i][0][0] < low)
+            const y = lane * rowHeight
+            const hits: Hit[] = []
+            this.hits.set(lane, hits)
+            ctx.fillStyle = "#374151"
+            for (let i = lo; i < groups.length && groups[i][0][0] <= high; i++) {
+                const group = groups[i]
+                const x = Math.max(frame.left, screen(group[0][0]))
+                const next =
+                    i + 1 < groups.length
+                        ? Math.min(frame.right, screen(groups[i + 1][0][0]))
+                        : frame.right
+                ctx.fillRect(x, y + 2, 1, 14)
+                let end = x
+                const space = next - x - 4
+                if (space >= 3) {
+                    const text = eventLabel(
+                        ctx,
+                        group.map((m) => this.model.types[m[4]]),
+                        space,
+                    )
+                    if (text) {
+                        ctx.fillText(text, x + 2, y + 9)
+                        end = x + 2 + ctx.measureText(text).width
+                    }
+                }
+                hits.push({left: x, right: end, marks: group})
+            }
+        }
+        ctx.restore()
+    }
+}
+
+export namespace EventGutter {
+    export type Attrs = p.AttrsOf<Props>
+    export type Props = Renderer.Props & {
+        domain_start: p.Property<number>
+        marks: p.Property<Mark[]>
+        durations: p.Property<[number, number, number][]>
+        bands: p.Property<Band[]>
+        lanes: p.Property<string[]>
+        types: p.Property<string[]>
+        picked: p.Property<[number, number][]>
+        epoch: p.Property<number[]>
+    }
+}
+export interface EventGutter extends EventGutter.Attrs {}
+export class EventGutter extends Renderer {
+    static __module__ = "venn_ts.event_gutter"
+    declare properties: EventGutter.Props
+    static {
+        this.prototype.default_view = EventGutterView
+        this.define<EventGutter.Props>(({List, Tuple, Float, Int, Str}) => ({
+            domain_start: [Float, 0],
+            marks: [List(Tuple(Float, Int, Int, Int, Int)), []],
+            durations: [List(Tuple(Float, Float, Int)), []],
+            bands: [List(Tuple(Float, Float, Int, Int, Int)), []],
+            lanes: [List(Str), []],
+            types: [List(Str), []],
+            picked: [List(Tuple(Int, Int)), []],
+            epoch: [List(Int), []],
+        }))
+    }
+}

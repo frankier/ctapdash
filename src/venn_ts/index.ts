@@ -1,3 +1,4 @@
+import {EventGutter} from "./event_gutter"
 import {VennTimeSeriesRenderer} from "./vennrender"
 
 import {ChannelSelector} from "./channel_selector"
@@ -7,6 +8,7 @@ import {ChannelAxis} from "./channel_axis"
 import {DomainMarkers} from "./domain_axis"
 import {PaletteSelector} from "./palettes"
 register_models({
+    EventGutter,
     PaletteSelector,
     VennTimeSeriesRenderer,
     ChannelAxis,

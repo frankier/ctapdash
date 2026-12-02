@@ -270,7 +270,7 @@ def test_venndiff_deepest_zoom_stays_on_screen(page, dashboard_url):
         timeout=60000,
     )
     page.wait_for_timeout(250)
-    box = page.locator(".bk-Figure canvas").first.bounding_box()
+    box = page.locator(".bk-Figure canvas.bk-layer").first.bounding_box()
 
     overlap_color = model_state("""
         const renderer = models.find(
