@@ -13,7 +13,7 @@ class EventGutter(Renderer):
     # Display time, lane, comparison side, source event row, type index.
     domain_start = Float(default=0)
     marks = List(Tuple(Float, Int, Int, Int, Int), default=[])
-    durations = List(Tuple(Float, Float, Int), default=[])
+    durations = List(Tuple(Float, Float, Int, Int, Int, Int), default=[])
     # Display interval, lane, side, epoch.
     bands = List(Tuple(Float, Float, Int, Int, Int), default=[])
     lanes = List(String, default=[])
@@ -32,7 +32,7 @@ def project(domain, facet, types, epoch_picker, selected, *, sides=None):
     if not sides:
         lanes = []
     marks = []
-    durations = []
+    ranges = defaultdict(list)
     intervals = defaultdict(list)
     for segment in domain.segments:
         for side, source in enumerate(domain.sources):
@@ -88,13 +88,12 @@ def project(domain, facet, types, epoch_picker, selected, *, sides=None):
                     marks.append((time, lane, side, index, kind))
                 end = min(offset + duration, last)
                 if end > max(first, offset):
-                    durations.append(
-                        (
-                            max(start, time),
-                            start + (end - first) * domain.interval,
-                            lane,
-                        )
-                    )
+                    spans = ranges[lane, side, index, kind]
+                    a, b = max(start, time), start + (end - first) * domain.interval
+                    if spans and abs(spans[-1][1] - a) < domain.interval * 1e-5:
+                        spans[-1][1] = b
+                    else:
+                        spans.append([a, b])
     bands = []
     for side in range(len(domain.sources)):
         # Overlapping epochs get distinct strips so every choice can be clicked.
@@ -113,12 +112,5 @@ def project(domain, facet, types, epoch_picker, selected, *, sides=None):
                 lanes.append(f"{'ABC'[side]} epochs")
             ends[lane] = b
             bands.append((a, b, first_lane + lane, side, epoch))
-    # All duration bars on one lane share a colour. Send each covered interval
-    # once; individual event identity and duration remain in the record index.
-    merged = []
-    for lane, start, end in sorted((lane, a, b) for a, b, lane in durations):
-        if merged and merged[-1][2] == lane and start <= merged[-1][1]:
-            merged[-1][1] = max(merged[-1][1], end)
-        else:
-            merged.append([start, end, lane])
-    return sorted(marks), sorted(merged), bands, lanes
+    durations = sorted((a, b, *key) for key, spans in ranges.items() for a, b in spans)
+    return sorted(marks), durations, bands, lanes

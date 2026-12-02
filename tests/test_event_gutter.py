@@ -64,7 +64,7 @@ def test_projection_keeps_fractional_onsets_and_epoch_membership():
     d = ComparisonDomain([raw, ep])
     marks, durations, bands, lanes = project(d, "step", types, True, [])
     assert [(m[0], m[1]) for m in marks] == [(0, 0), (0, 1), (0.25, 1), (0.505, 0)]
-    assert sum(end - start for start, end, _ in durations) == pytest.approx(1.2)
+    assert durations == [(0, pytest.approx(1.2), 0, 0, 0, 0)]
     assert len(bands) == 2 and len(lanes) == 4
     selected = project(d, "type", types, True, [1, 1])[0]
     assert [m[0] for m in selected] == pytest.approx([0.5, 0.765])

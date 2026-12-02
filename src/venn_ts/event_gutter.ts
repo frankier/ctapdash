@@ -3,6 +3,7 @@ import type {Context2d} from "@bokehjs/core/util/canvas"
 import * as p from "@bokehjs/core/properties"
 
 type Mark = [number, number, number, number, number]
+type EventSpan = [number, number, number, number, number, number]
 type Band = [number, number, number, number, number]
 type Hit = {left: number; right: number; marks: Mark[]}
 const rowHeight = 19
@@ -65,6 +66,9 @@ export class EventGutterView extends RendererView {
     private guide = document.createElement("div")
     private lastPaint = ""
     private rows = new Map<number, Mark[][]>()
+    private bars: [number, number, number][] = []
+    private barEnds: number[] = []
+    private eventSpans = new Map<string, EventSpan[]>()
     private durationEnds: number[] = []
     private hits = new Map<number, Hit[]>()
     private hoverBand: Band | null = null
@@ -77,7 +81,7 @@ export class EventGutterView extends RendererView {
         this.surface.style.cssText = "position:sticky;top:0;display:block"
         this.guide.className = "event-hover-guide"
         this.guide.style.cssText =
-            "position:absolute;display:none;width:1px;background:#374151;pointer-events:none;z-index:4"
+            "position:absolute;display:none;width:1px;pointer-events:none;z-index:4"
         this.host.append(this.surface, this.spacer)
         this.host.onscroll = () => {
             this.clearHover()
@@ -95,8 +99,26 @@ export class EventGutterView extends RendererView {
     override connect_signals(): void {
         super.connect_signals()
         const indexDurations = () => {
+            this.eventSpans.clear()
+            const lastBar = new Map<number, [number, number, number]>()
+            this.bars = []
             let end = -Infinity
-            this.durationEnds = this.model.durations.map((span) => (end = Math.max(end, span[1])))
+            this.durationEnds = this.model.durations.map((span) => {
+                const [a, b, lane, side, index] = span
+                const key = `${side}:${index}`
+                if (!this.eventSpans.has(key)) this.eventSpans.set(key, [])
+                this.eventSpans.get(key)!.push(span)
+                const previous = lastBar.get(lane)
+                if (previous != null && a <= previous[1]) previous[1] = Math.max(previous[1], b)
+                else {
+                    const bar: [number, number, number] = [a, b, lane]
+                    this.bars.push(bar)
+                    lastBar.set(lane, bar)
+                }
+                return (end = Math.max(end, b))
+            })
+            end = -Infinity
+            this.barEnds = this.bars.map((bar) => (end = Math.max(end, bar[1])))
         }
         const indexMarks = () => {
             this.rows.clear()
@@ -165,14 +187,46 @@ export class EventGutterView extends RendererView {
         ) {
             marks.push(...hits[i].marks)
         }
+        let span: EventSpan | undefined
+        const localY = e.clientY - rect.top + this.host.scrollTop - lane * rowHeight
+        if (localY >= 15 && localY < 19) {
+            const spans = this.model.durations
+            // The strip may contain overlapping events or an onset left of the viewport.
+            for (
+                let i = lowerBound(spans.length, (i) => this.durationEnds[i] <= time);
+                i < spans.length && spans[i][0] <= time;
+                i++
+            ) {
+                const candidate = spans[i]
+                if (candidate[2] != lane || candidate[1] <= time) continue
+                if (span == null) marks.length = 0
+                span = candidate
+                marks.push([candidate[0], lane, candidate[3], candidate[4], candidate[5]])
+            }
+        }
         if (!marks.length) return
         const nearest = marks.reduce((a, b) =>
             Math.abs(a[0] - time) <= Math.abs(b[0] - time) ? a : b,
         )
+        span ??= this.eventSpans
+            .get(`${nearest[2]}:${nearest[3]}`)
+            ?.find(([a, b]) => a <= nearest[0] && nearest[0] < b)
         const frame = this.plot_view.frame.bbox
+        let left = Math.max(frame.left, scale.compute(nearest[0])),
+            width = 1,
+            background = "rgba(0,0,0,0.5)"
+        if (span != null) {
+            left = frame.left
+            width = frame.width
+            const a = Math.max(0, scale.compute(span[0]) - left)
+            const b = Math.min(width, scale.compute(span[1]) - left)
+            background = `linear-gradient(to right,rgba(255,255,255,0.5) ${a}px,transparent ${a}px,transparent ${b}px,rgba(255,255,255,0.5) ${b}px)`
+        }
         Object.assign(this.guide.style, {
             display: "block",
-            left: `${Math.max(frame.left, scale.compute(nearest[0]))}px`,
+            background,
+            width: `${width}px`,
+            left: `${left}px`,
             top: `${frame.top}px`,
             height: `${frame.height}px`,
         })
@@ -270,9 +324,9 @@ export class EventGutterView extends RendererView {
         const low = scale.invert(frame.left),
             high = scale.invert(frame.right)
         ctx.fillStyle = "#94a3b8"
-        const spans = this.model.durations
+        const spans = this.bars
         for (
-            let i = lowerBound(spans.length, (i) => this.durationEnds[i] <= low);
+            let i = lowerBound(spans.length, (i) => this.barEnds[i] <= low);
             i < spans.length && spans[i][0] <= high;
             i++
         ) {
@@ -323,7 +377,7 @@ export namespace EventGutter {
     export type Props = Renderer.Props & {
         domain_start: p.Property<number>
         marks: p.Property<Mark[]>
-        durations: p.Property<[number, number, number][]>
+        durations: p.Property<EventSpan[]>
         bands: p.Property<Band[]>
         lanes: p.Property<string[]>
         types: p.Property<string[]>
@@ -341,7 +395,7 @@ export class EventGutter extends Renderer {
         this.define<EventGutter.Props>(({List, Tuple, Float, Int, Str}) => ({
             domain_start: [Float, 0],
             marks: [List(Tuple(Float, Int, Int, Int, Int)), []],
-            durations: [List(Tuple(Float, Float, Int)), []],
+            durations: [List(Tuple(Float, Float, Int, Int, Int, Int)), []],
             bands: [List(Tuple(Float, Float, Int, Int, Int)), []],
             lanes: [List(Str), []],
             types: [List(Str), []],

@@ -8,7 +8,16 @@ from scipy.io import savemat
 from PIL import Image, ImageDraw
 
 
-def write_eeglab(tmp_path, n_epochs=1, *, stem=None, n_times=4, epoch_starts=None):
+def write_eeglab(
+    tmp_path,
+    n_epochs=1,
+    *,
+    stem=None,
+    n_times=4,
+    epoch_starts=None,
+    event_types=None,
+    durations=None,
+):
     """Write external float32 samples and top-level EEGLAB MAT metadata."""
     tmp_path.mkdir(parents=True, exist_ok=True)
     n_channels = 2
@@ -33,16 +42,18 @@ def write_eeglab(tmp_path, n_epochs=1, *, stem=None, n_times=4, epoch_starts=Non
     if n_epochs > 1:
         if epoch_starts is None:
             epoch_starts = np.arange(n_epochs) * n_times
+        event_types = event_types or ["event"] * n_epochs
         eeg["event"] = np.rec.fromarrays(
             [
                 np.asarray(epoch_starts) + 1.0,
-                ["event"] * n_epochs,
+                event_types,
                 np.arange(n_epochs) + 1,
+                durations if durations is not None else np.zeros(n_epochs),
             ],
-            names=["latency", "type", "epoch"],
+            names=["latency", "type", "epoch", "duration"],
         )
         eeg["epoch"] = np.rec.fromarrays(
-            [["event"] * n_epochs, np.arange(n_epochs) + 1, np.zeros(n_epochs)],
+            [event_types, np.arange(n_epochs) + 1, np.zeros(n_epochs)],
             names=["eventtype", "event", "eventlatency"],
         )
     else:
@@ -71,6 +82,8 @@ def write_dataset(directory):
         stem="1003P_epochs_intake",
         n_times=100,
         epoch_starts=[50, 100, 300],
+        event_types=["event", "event", "blink"],
+        durations=[25, 0, 0],
     )
     write_eeglab(
         root / "3_fine_clean",

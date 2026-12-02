@@ -1,6 +1,7 @@
 """Event filters and the dockable, on-demand EEGLAB record inspector."""
 
 import json
+from collections import Counter
 from html import escape
 
 import numpy as np
@@ -174,7 +175,31 @@ class EventControls:
         self.selector = checkbox("Show epoch selector", checked=True)
         self.step_sets = CheckboxGroup(labels=[], active=[])
         self.hidden_steps = set()
-        self.types = CheckboxGroup(labels=[], active=[], name="event-types")
+        self.types = ColumnDataSource(data=dict(count=[], label=[]))
+        self.type_table = DataTable(
+            source=self.types,
+            columns=[
+                TableColumn(field="count", title="Event count", width=43),
+                TableColumn(field="label", title="Event type", width=90),
+            ],
+            selectable="checkbox",
+            header_row=False,
+            index_position=None,
+            sortable=False,
+            reorderable=False,
+            scroll_to_selection=False,
+            sizing_mode="stretch_width",
+            margin=0,
+            name="event-types",
+        )
+        select_all = Button(label="Select all", width_policy="min", margin=0)
+        select_none = Button(label="Select none", width_policy="min", margin=0)
+        select_all.on_click(
+            lambda: self.types.selected.update(
+                indices=list(range(len(self.types.data["label"])))
+            )
+        )
+        select_none.on_click(lambda: self.types.selected.update(indices=[]))
         self.group = control_group(
             "Events",
             column(
@@ -182,7 +207,14 @@ class EventControls:
                 self.facet,
                 self.only_epoch,
                 control_group("Show step sets", self.step_sets),
-                control_group("Event types", self.types),
+                control_group(
+                    "Event types",
+                    column(
+                        row(select_all, select_none, spacing=2),
+                        self.type_table,
+                        width_policy="max",
+                    ),
+                ),
             ),
         )
         self.domain = None
@@ -193,7 +225,7 @@ class EventControls:
         self.only_epoch.on_change("active", self.filter_epoch)
         self.selector.on_change("active", self.toggle_selector)
         self.step_sets.on_change("active", self.filter_steps)
-        self.types.on_change("active", self.filter_types)
+        self.types.selected.on_change("indices", self.filter_types)
 
     def detach(self):
         self.domain = None
@@ -220,15 +252,16 @@ class EventControls:
             for i, step in enumerate(self.unique_steps)
             if step not in self.hidden_steps
         ]
-        labels = sorted(
-            {
-                str(r["type"])
-                for s in domain.sources
-                for r in s.recording.event_metadata.rows
-            }
-        )
-        self.types.labels = labels
-        self.types.active = [i for i, t in enumerate(labels) if t not in self.excluded]
+        self.type_counts = {
+            step: Counter(
+                str(record["type"])
+                for record in domain.sources[
+                    steps.index(step)
+                ].recording.event_metadata.rows
+            )
+            for step in self.unique_steps
+        }
+        self.update_type_table()
         self.domain = domain
         self.gutter.on_change("picked_epoch", self.inspect_epoch)
         self.gutter.on_change("picked", self.inspect)
@@ -272,14 +305,32 @@ class EventControls:
             self.hidden_steps.update(
                 step for i, step in enumerate(self.unique_steps) if i not in new
             )
+            self.update_type_table()
             self.refresh()
 
-    def filter_types(self, attr, old, new):
-        if self.domain is not None:
-            self.excluded.difference_update(self.types.labels)
-            self.excluded.update(
-                t for i, t in enumerate(self.types.labels) if i not in new
+    def update_type_table(self):
+        counts = Counter()
+        for step, step_counts in self.type_counts.items():
+            for label, count in step_counts.items():
+                counts[label] += count if step not in self.hidden_steps else 0
+        labels = sorted(counts, key=lambda label: (-counts[label], label))
+        self.updating_types = True
+        try:
+            self.types.data = dict(label=labels, count=[counts[t] for t in labels])
+            self.types.selected.indices = [
+                i for i, t in enumerate(labels) if t not in self.excluded
+            ]
+            self.type_table.height = min(
+                224, 4 + len(labels) * self.type_table.row_height
             )
+        finally:
+            self.updating_types = False
+
+    def filter_types(self, attr, old, new):
+        if self.domain is not None and not self.updating_types:
+            labels = self.types.data["label"]
+            self.excluded.difference_update(labels)
+            self.excluded.update(t for i, t in enumerate(labels) if i not in new)
             self.refresh()
 
     def changed(self, attr, old, new):
@@ -298,7 +349,9 @@ class EventControls:
         self.gutter.visible = show or picker
         height = 0
         if self.gutter.visible:
-            types = [self.types.labels[i] for i in self.types.active]
+            types = [
+                self.types.data["label"][i] for i in sorted(self.types.selected.indices)
+            ]
             marks, durations, bands, lanes = project(
                 self.domain,
                 self.facet.value,

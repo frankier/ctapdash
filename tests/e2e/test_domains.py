@@ -1,5 +1,7 @@
 """The real VennDiff viewer with continuous and overlapping epoched files."""
 
+import re
+
 import numpy as np
 import pytest
 from playwright.sync_api import expect
@@ -403,9 +405,29 @@ def test_event_gutter_inspection_filters_and_epoch_selection(page, dashboard_url
             expect(page.locator(".event-hover-guide")).to_be_visible()
         surface.click(position=point)
 
+    def hover_at(expression, y_offset):
+        point = page.evaluate(f"""() => {{
+            const m = {gutter}, view = Bokeh.index.find_one(m);
+            const [time,lane] = {expression};
+            return {{x:view.coordinates.x_scale.compute(time),y:lane*19+{y_offset}}};
+        }}""")
+        surface.hover(position=point)
+
+    guide = page.locator(".event-hover-guide")
+    hover_at("m.marks.at(-1)", 8)
+    expect(guide).to_have_css("background-color", "rgba(0, 0, 0, 0.5)")
+    for expression, offset in [
+        ("m.marks[0]", 8),
+        ("[(m.durations[0][0]+m.durations[0][1])/2,m.durations[0][2]]", 17),
+    ]:
+        hover_at(expression, offset)
+        expect(guide).to_have_css(
+            "background-image",
+            re.compile(r"linear-gradient.*rgba\(255, 255, 255, 0.5\)"),
+        )
     click_at("m.marks[0]")
     expect(page.get_by_text("Choose an event", exact=True)).to_be_visible()
-    page.locator(".slick-row").first.click()
+    page.locator(".slick-row").filter(has_text="A · 2").first.click()
     expect(
         page.get_by_role("heading", name="Step A · 2 · Event 1", exact=True)
     ).to_be_visible()
@@ -414,11 +436,16 @@ def test_event_gutter_inspection_filters_and_epoch_selection(page, dashboard_url
     expect(page.get_by_text("latency", exact=True)).to_be_visible()
     page.get_by_role("button", name="Close", exact=True).click()
 
-    page.get_by_role("group", name="Event types", exact=True).get_by_label(
-        "event", exact=True
-    ).uncheck()
+    filters = page.get_by_role("group", name="Event types", exact=True)
+    rows = filters.locator(".slick-row")
+    expect(rows).to_have_count(2)
+    expect(rows.nth(0).locator(".slick-cell")).to_have_text(["", "2", "event"])
+    expect(rows.nth(1).locator(".slick-cell")).to_have_text(["", "1", "blink"])
+    rows.nth(0).locator("input").click()
+    page.wait_for_function(f"() => ({gutter}).types.join() === 'blink'")
+    filters.get_by_role("button", name="Select none").click()
     page.wait_for_function(f"() => ({gutter}).marks.length === 0")
-    page.get_by_label("event", exact=True).check()
+    filters.get_by_role("button", name="Select all").click()
     for facet in ("step", "type", "shared"):
         page.get_by_label("Facet events by").select_option(
             label={
