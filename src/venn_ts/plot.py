@@ -937,11 +937,7 @@ def venn_time_series_bokeh(doc):
         _build_comparison(doc, dataset, stats)
         return
 
-    loading = Div(
-        text="Preparing EEG overview..."
-        if stats is not None
-        else "Checking step sets..."
-    )
+    loading = Div(text="Preparing EEG overview...")
     doc.add_root(loading)
     destroyed = False
 
@@ -973,11 +969,9 @@ def venn_time_series_bokeh(doc):
                 return
             comparison_stats = stats
             if comparison_stats is None:
-                loading.text = "Loading comparison statistics..."
                 comparison_stats = await DATASET_STATS.get(dataset.source_path)
                 if destroyed:
                     return
-            loading.text = "Preparing EEG overview..."
             while file := next_pending_overview():
                 try:
                     await warmer.hurry("rangepyramid", file)
