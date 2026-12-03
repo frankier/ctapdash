@@ -523,9 +523,10 @@ def test_venndiff_cold_start(page, dashboard_url):
             timeout=10000
         )
         expect(page.locator(".bokeh-host canvas").first).to_be_visible()
-        plot_id = page.evaluate(
-            'Bokeh.documents[0].get_model_by_name("preparing-plot").id'
-        )
+        page.evaluate("""() => {
+            const plot = Bokeh.documents[0].get_model_by_name("preparing-plot")
+            window.preparingView = Bokeh.index.find_one(plot)
+        }""")
         expect(page.get_by_role("button", name="Select channels")).to_be_disabled()
     finally:
         release.touch()
@@ -537,10 +538,10 @@ def test_venndiff_cold_start(page, dashboard_url):
     )
     expect(page.get_by_text("Preparing EEG overview...", exact=True)).to_be_hidden()
 
-    assert (
-        page.evaluate('Bokeh.documents[0].get_model_by_name("comparison-plot").id')
-        == plot_id
-    )
+    assert page.evaluate("""() => {
+        const plot = Bokeh.documents[0].get_model_by_name("comparison-plot")
+        return window.preparingView === Bokeh.index.find_one(plot)
+    }""")
     expect(page.get_by_role("button", name="Select channels")).to_be_enabled()
 
 
