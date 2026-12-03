@@ -508,3 +508,51 @@ def test_real_cache_websocket_snapshot(dashboard_url):
         assert 'id="cache-progress"' in markup
         assert 'hx-swap-oob="true"' in markup
         assert "hidden" in markup or "Warming caches:" in markup
+
+
+@pytest.mark.parametrize("dashboard_url", ["cold_overview"], indirect=True)
+def test_venndiff_cold_start(page, dashboard_url):
+    url, release = dashboard_url
+    visit(page, url, "/participant/venn-time-series" + QUERY)
+    page.evaluate("window.originalPage = true")
+    try:
+        expect(
+            page.get_by_text("Preparing EEG overview...", exact=True).last
+        ).to_be_visible()
+        expect(page.get_by_text("Hide controls", exact=False).first).to_be_visible(
+            timeout=10000
+        )
+        expect(page.locator(".bokeh-host canvas").first).to_be_visible()
+        plot_id = page.evaluate(
+            'Bokeh.documents[0].get_model_by_name("preparing-plot").id'
+        )
+        expect(page.get_by_role("button", name="Select channels")).to_be_disabled()
+    finally:
+        release.touch()
+    page.wait_for_function(
+        """() => window.originalPage && Bokeh.documents.some(doc =>
+            [...doc.all_models].some(m => m.type === "venn_ts.renderer.VennTimeSeriesRenderer"
+                && m.ready && m.last_paint_ms > 0 && m.tile_requests > 0 && !m.error))""",
+        timeout=60000,
+    )
+    expect(page.get_by_text("Preparing EEG overview...", exact=True)).to_be_hidden()
+
+    assert (
+        page.evaluate('Bokeh.documents[0].get_model_by_name("comparison-plot").id')
+        == plot_id
+    )
+    expect(page.get_by_role("button", name="Select channels")).to_be_enabled()
+
+
+@pytest.mark.parametrize("dashboard_url", ["failed_overview"], indirect=True)
+def test_venndiff_failed_overview(page, dashboard_url):
+    url, release = dashboard_url
+    visit(page, url, "/participant/venn-time-series" + QUERY)
+    try:
+        expect(page.locator(".bokeh-host canvas").first).to_be_visible(timeout=10000)
+    finally:
+        release.write_text("fail")
+    expect(
+        page.get_by_text("No usable step sets are available for this participant.")
+    ).to_be_visible(timeout=30000)
+    expect(page.get_by_text("Preparing EEG overview...", exact=True)).to_be_hidden()
