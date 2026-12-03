@@ -36,12 +36,16 @@ def dashboard_url(tmp_path_factory, request):
     env = dict(os.environ, MPLCONFIGDIR=str(directory / "matplotlib"))
     env["_MNE_FAKE_HOME_DIR"] = str(directory)
     env["PYTHONPATH"] = str(Path(__file__).resolve().parents[2] / "src")
+    gated = getattr(request, "param", None) in ("cold_overview", "failed_overview")
+    launcher = ["-m", "ctapdash"]
+    if gated:
+        env["CTAP_TEST_OVERVIEW_GATE"] = str(directory / "release")
+        launcher = ["-m", "tests.e2e.gated_dashboard"]
     with (directory / "server.log").open("w+") as log:
         process = subprocess.Popen(
             [
                 sys.executable,
-                "-m",
-                "ctapdash",
+                *launcher,
                 "--config",
                 str(config),
                 "--mode",
@@ -65,7 +69,7 @@ def dashboard_url(tmp_path_factory, request):
             else:
                 log.seek(0)
                 pytest.fail("Dashboard failed to start:\n" + log.read())
-            yield url
+            yield ((url, directory / "release") if gated else url)
         finally:
             process.terminate()
             try:

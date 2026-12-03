@@ -129,34 +129,64 @@ def test_stats_selection_and_invalid_bounds():
     np.testing.assert_array_equal(_stats_extrema(stats, "p", 1, ["Cz"]), [[2.0, 2.0]])
 
 
+@pytest.fixture
+def comparison_frame(monkeypatch):
+    from bokeh.models import Div
+    import venn_ts.plot as plot
+    import ctapdash.channels as channels
+
+    loaded = []
+
+    def frame(doc, dataset, steps):
+        loading = Div(text="Preparing EEG overview...")
+        doc.add_root(loading)
+        return loading, lambda stats, metadata: loaded.extend(
+            dataset.get_step_sets(usable=True)
+        )
+
+    monkeypatch.setattr(plot, "_build_comparison", frame)
+    monkeypatch.setattr(channels, "participant_channel_metadata", lambda dataset: {})
+    return loaded
+
+
+def finish_preparation(doc):
+    # Bokeh runs the cache waiter without the lock, then publishes under the lock.
+    (waiter,) = doc.session_callbacks
+    assert waiter.callback.nolock
+    asyncio.run(waiter.callback())
+    for callback in list(doc.session_callbacks):
+        callback.callback()
+
+
 @pytest.mark.parametrize(
     "destroy,error", [(False, False), (True, False), (False, True)]
 )
-def test_direct_bokeh_miss(tmp_path, monkeypatch, destroy, error):
-    import venn_ts.plot as plot
+def test_direct_bokeh_miss(tmp_path, monkeypatch, destroy, error, comparison_frame):
 
     dataset = SimpleNamespace(
         source_path=tmp_path, get_step_sets=lambda **kwargs: [(1, tmp_path)]
     )
     monkeypatch.setattr(ObservationData, "from_bokeh_doc", lambda doc: dataset)
     monkeypatch.setattr(DATASET_STATS, "get_cached", lambda root: None)
-    built = []
-    monkeypatch.setattr(plot, "_build_comparison", lambda *args: built.append(args))
     doc = Document()
 
     async def get(root):
         if destroy:
             for callback in doc.session_destroyed_callbacks:
                 callback(None)
+            await asyncio.wait_for(asyncio.Event().wait(), timeout=2)
         if error:
             raise RuntimeError("stats worker failed")
         return stats_fixture()
 
     monkeypatch.setattr(DATASET_STATS, "get", get)
     venn_time_series_bokeh(doc)
-    callback = next(iter(doc.session_callbacks))
-    asyncio.run(callback.callback())
-    assert bool(built) == (not destroy and not error)
+    if destroy:
+        with pytest.raises(asyncio.CancelledError):
+            finish_preparation(doc)
+    else:
+        finish_preparation(doc)
+    assert bool(comparison_frame) == (not destroy and not error)
     if error:
         assert "stats worker failed" in doc.roots[0].text
     if destroy:
@@ -164,8 +194,9 @@ def test_direct_bokeh_miss(tmp_path, monkeypatch, destroy, error):
 
 
 @pytest.mark.parametrize("healthy", [False, True])
-def test_direct_bokeh_checks_participant_before_stats(tmp_path, monkeypatch, healthy):
-    import venn_ts.plot as plot
+def test_direct_bokeh_checks_participant_before_stats(
+    tmp_path, monkeypatch, healthy, comparison_frame
+):
     from tests.dummy_data import write_eeglab
 
     bad = write_eeglab(tmp_path / "1_load", stem="p")
@@ -195,20 +226,13 @@ def test_direct_bokeh_checks_participant_before_stats(tmp_path, monkeypatch, hea
         return stats_fixture()
 
     get_stats = AsyncMock(side_effect=get)
-    built = []
     monkeypatch.setattr(DATASET_STATS, "get", get_stats)
-    monkeypatch.setattr(
-        plot,
-        "_build_comparison",
-        lambda doc, dataset, stats: built.extend(dataset.get_step_sets(usable=True)),
-    )
     venn_time_series_bokeh(doc)
     assert doc.roots[0].text == "Preparing EEG overview..."
-    callback = next(iter(doc.session_callbacks))
-    asyncio.run(callback.callback())
+    finish_preparation(doc)
     if healthy:
         get_stats.assert_awaited_once_with(tmp_path)
-        assert built == [(2, good.parent)]
+        assert comparison_frame == [(2, good.parent)]
     else:
         get_stats.assert_not_awaited()
         assert calls == [bad]
@@ -219,8 +243,9 @@ def test_direct_bokeh_checks_participant_before_stats(tmp_path, monkeypatch, hea
 
 
 @pytest.mark.parametrize("fail_first", [False, True])
-def test_cached_stats_wait_for_selected_overviews(tmp_path, monkeypatch, fail_first):
-    import venn_ts.plot as plot
+def test_cached_stats_wait_for_selected_overviews(
+    tmp_path, monkeypatch, fail_first, comparison_frame
+):
 
     from tests.dummy_data import write_eeglab
 
@@ -230,11 +255,10 @@ def test_cached_stats_wait_for_selected_overviews(tmp_path, monkeypatch, fail_fi
     ready = set()
     problems = {}
     requested = []
-    built = []
 
     async def hurry(kind, file):
         assert kind == "rangepyramid"
-        assert not built
+        assert not comparison_frame
         assert doc.roots[0].text == "Preparing EEG overview..."
         requested.append(file[1])
         if fail_first and file[1] == paths[0]:
@@ -248,16 +272,18 @@ def test_cached_stats_wait_for_selected_overviews(tmp_path, monkeypatch, fail_fi
     monkeypatch.setitem(REGISTERED, str(tmp_path), warmer)
     monkeypatch.setattr(ObservationData, "from_bokeh_doc", lambda doc: dataset)
     monkeypatch.setattr(DATASET_STATS, "get_cached", lambda root: stats_fixture())
-    monkeypatch.setattr(plot, "_build_comparison", lambda *args: built.append(args))
     venn_time_series_bokeh(doc)
-    assert not built
-    asyncio.run(next(iter(doc.session_callbacks)).callback())
+    assert not comparison_frame
+    finish_preparation(doc)
     assert requested == paths[: 3 if fail_first else 2]
-    assert len(built) == 1
+    assert comparison_frame == dataset.get_step_sets(usable=True)
 
-    # A second session can build immediately with the same ready overviews.
-    venn_time_series_bokeh(Document())
-    assert len(built) == 2
+    # A second session reuses the same ready overviews.
+    warm_doc = Document()
+    venn_time_series_bokeh(warm_doc)
+    finish_preparation(warm_doc)
+    assert requested == paths[: 3 if fail_first else 2]
+    assert comparison_frame == dataset.get_step_sets(usable=True) * 2
 
 
 def test_registration_and_shutdown_invalidate(tmp_path, monkeypatch):

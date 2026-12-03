@@ -109,8 +109,8 @@ SIDEBAR_WIDTH_FULL = 200
 _NO_USABLE_STEPS = "No usable step sets are available for this participant."
 
 
-def _build_comparison(doc, dataset, stats):
-    """Build one WebGL figure containing Venn and line comparison layers."""
+def _build_comparison(doc, dataset, steps):
+    """Mount the comparison frame and return its status and data-loading callback."""
     from base64 import b64encode
     from hashlib import sha256
 
@@ -142,11 +142,6 @@ def _build_comparison(doc, dataset, stats):
         RecordingTileSource,
     )
     from venn_ts.renderer import TileCoordinator, VennTimeSeriesRenderer
-
-    steps = dataset.get_step_sets(usable=True)
-    if not steps:
-        doc.add_root(Div(text=_NO_USABLE_STEPS))
-        return
 
     steps_by_number = dict(steps)
     step_values = [str(number) for number, _path in steps]
@@ -334,27 +329,12 @@ def _build_comparison(doc, dataset, stats):
             )
         return source_cache[path]
 
-    try:
-        initial_source = get_source(step_selectors[0].value)
-        initial_channels = list(initial_source.channels)
-    except Exception as error:
-        doc.add_root(
-            Div(
-                text=f"<strong>Unable to open comparison data:</strong> {escape(str(error))}"
-            )
-        )
-        raise
-
     import json
 
-    from ctapdash.channels import participant_channel_metadata
     from venn_ts.channel_selector import ChannelSelector
 
-    channel_metadata = participant_channel_metadata(dataset)
+    stats = channel_metadata = None
     channel_choice = ChannelSelector(
-        metadata_json=json.dumps(channel_metadata),
-        available=initial_channels,
-        value=[channel["name"] for channel in channel_metadata["channels"]],
         width=900,
         height=520,
     )
@@ -365,7 +345,7 @@ def _build_comparison(doc, dataset, stats):
     )
     channel_dialog = Dialog(
         title="Channels",
-        content=channel_choice,
+        content="",
         visible=False,
         closable=True,
         close_action="hide",
@@ -579,6 +559,9 @@ def _build_comparison(doc, dataset, stats):
             renderer.lines_visible = 1 in layers.active
 
     def rebuild(_attr, _old, _new):
+        nonlocal initial_plot
+        if stats is None:
+            return
         event_controls.detach()
         previous_plot = active_plot[0]
         if previous_plot is not None:
@@ -725,21 +708,16 @@ def _build_comparison(doc, dataset, stats):
                 viewport["x"] or x_bounds, x_bounds, min_interval=x_floor
             )
             initial_y_range = fit_viewport(viewport["y"] or initial_y_range, y_range)
-            plot = figure(
-                x_range=Range1d(
-                    *initial_x_range,
-                    bounds=x_bounds,
-                    min_interval=x_floor or None,
-                ),
-                y_range=Range1d(*initial_y_range, bounds=y_range),
-                min_height=180,
-                sizing_mode="stretch_both",
-                tools="box_zoom,reset,save",
-                active_drag="box_zoom",
-                output_backend="webgl",
-                min_border_top=29,
-                background_fill_color=colors()[0],
+            first_render = initial_plot is not None
+            plot = initial_plot or new_plot()
+            initial_plot = None
+            plot.axis.visible = True
+            plot.grid.visible = True
+            plot.x_range = Range1d(
+                *initial_x_range, bounds=x_bounds, min_interval=x_floor or None
             )
+            plot.y_range = Range1d(*initial_y_range, bounds=y_range)
+            plot.background_fill_color = colors()[0]
             plot.renderers.append(renderer)
             event_controls.attach(plot, domain, selected_steps)
             line_renderers = [
@@ -808,8 +786,8 @@ def _build_comparison(doc, dataset, stats):
             )
             minimap = plot_frame.select_one({"name": "time-minimap"})
             configure_domain_axis(minimap, domain, epochs=False)
-            plot.add_tools(fullscreen.action())
-            install_toolbar_sizing(plot)
+            if not first_render:
+                plot.add_tools(fullscreen.action())
             active_renderer[0] = renderer
             active_coordinator[0] = coordinator
             active_plot[0] = plot
@@ -876,9 +854,33 @@ def _build_comparison(doc, dataset, stats):
     palette_select.on_change("value", change_palette)
     hull_toggle.on_change("active", change_hull)
 
-    rebuild(None, None, None)
+    selection_controls = [*step_selectors, add_step, remove_step, channel_toggle]
+    for control in selection_controls:
+        control.disabled = True
+    loading = Div(text="Preparing EEG overview...", name="overview-status")
+
+    def new_plot():
+        plot = figure(
+            x_range=(0, 1),
+            y_range=(0, 1),
+            min_height=180,
+            sizing_mode="stretch_both",
+            tools="box_zoom,reset,save",
+            active_drag="box_zoom",
+            output_backend="webgl",
+            min_border_top=29,
+        )
+        plot.toolbar.logo = None
+        install_toolbar_sizing(plot)
+        return plot
+
+    initial_plot = new_plot()
+    initial_plot.name = "preparing-plot"
+    initial_plot.add_tools(fullscreen.action())
+    initial_plot.axis.visible = False
+    initial_plot.grid.visible = False
+    plot_holder.children = [loading, initial_plot]
     doc.add_root(viewer_frame)
-    doc.add_root(channel_dialog)
     doc.title = "Step set time series comparison"
 
     def close_session(_context):
@@ -886,6 +888,29 @@ def _build_comparison(doc, dataset, stats):
             active_coordinator[0].close()
 
     doc.on_session_destroyed(close_session)
+
+    def populate(comparison_stats, metadata):
+        nonlocal stats, channel_metadata
+        usable_steps = dataset.get_step_sets(usable=True)
+        if not usable_steps:
+            loading.text = _NO_USABLE_STEPS
+            return
+        values = [str(number) for number, _ in usable_steps]
+        for i, selector in enumerate(step_selectors):
+            selector.update(options=values, value=values[min(i, len(values) - 1)])
+        channel_metadata = metadata
+        channel_choice.update(
+            metadata_json=json.dumps(metadata),
+            value=[channel["name"] for channel in metadata["channels"]],
+        )
+        channel_dialog.content = channel_choice
+        doc.add_root(channel_dialog)
+        stats = comparison_stats
+        for control in selection_controls:
+            control.disabled = False
+        rebuild(None, None, None)
+
+    return loading, populate
 
 
 def _stats_extrema(stats, participant, step, channels):
@@ -908,10 +933,15 @@ def _stats_extrema(stats, participant, step, channels):
 
 
 def venn_time_series_bokeh(doc):
-    """Open the initial comparison once its statistics and range pyramids are ready."""
+    """Show the frame immediately and populate it as soon as the caches are ready."""
+    import asyncio
+    from functools import partial
+
+    from bokeh.document import without_document_lock
     from bokeh.models import Div
     from markupsafe import escape
 
+    from ctapdash.channels import participant_channel_metadata
     from ctapdash.io.cache import REGISTERED, CacheJobError
     from ctapdash.io.stats_cache import DATASET_STATS
 
@@ -933,23 +963,34 @@ def venn_time_series_bokeh(doc):
                 return file
         return None
 
-    if stats is not None and next_pending_overview() is None:
-        _build_comparison(doc, dataset, stats)
-        return
+    loading, populate = _build_comparison(doc, dataset, steps)
 
-    loading = Div(text="Preparing EEG overview...")
-    doc.add_root(loading)
+    def finish(comparison_stats, metadata):
+        try:
+            populate(comparison_stats, metadata)
+        except Exception as error:
+            loading.text = (
+                f"<strong>Unable to load comparison:</strong> {escape(str(error))}"
+            )
+
+    waiter = None
     destroyed = False
 
     def close_session(_context):
         nonlocal destroyed
         destroyed = True
+        if waiter is not None:
+            waiter.get_loop().call_soon_threadsafe(waiter.cancel)
 
     doc.on_session_destroyed(close_session)
 
+    # The browser needs the document lock to pull the frame while caches warm.
+    @without_document_lock
     async def initialize():
+        nonlocal waiter
         if destroyed:
             return
+        waiter = asyncio.current_task()
         try:
             if stats is None and warmer is not None:
                 for _, directory in steps:
@@ -958,39 +999,33 @@ def venn_time_series_bokeh(doc):
                         directory / (dataset.participant + ".set"),
                     )
                     try:
-                        # Transpose readiness includes its metadata dependency.
                         await warmer.hurry("transpose", file)
                     except CacheJobError:
                         pass
-                    if destroyed:
-                        return
-            if not dataset.get_step_sets(usable=True):
-                loading.text = _NO_USABLE_STEPS
-                return
             comparison_stats = stats
-            if comparison_stats is None:
+            if comparison_stats is None and dataset.get_step_sets(usable=True):
                 comparison_stats = await DATASET_STATS.get(dataset.source_path)
-                if destroyed:
-                    return
             while file := next_pending_overview():
                 try:
                     await warmer.hurry("rangepyramid", file)
                 except CacheJobError:
                     # Failed steps are excluded on the next selection pass.
                     pass
-                if destroyed:
-                    return
-            if not dataset.get_step_sets(usable=True):
-                loading.text = _NO_USABLE_STEPS
-                return
-            doc.remove_root(loading)
-            _build_comparison(doc, dataset, comparison_stats)
-        except Exception as error:
-            if not destroyed:
-                loading.text = (
-                    f"<strong>Unable to load comparison:</strong> {escape(str(error))}"
+            if dataset.get_step_sets(usable=True):
+                metadata = await asyncio.to_thread(
+                    participant_channel_metadata, dataset
                 )
-                if loading not in doc.roots:
-                    doc.add_root(loading)
+                publish = partial(finish, comparison_stats, metadata)
+            else:
+                publish = partial(loading.update, text=_NO_USABLE_STEPS)
+        except Exception as error:
+            publish = partial(
+                loading.update,
+                text=f"<strong>Unable to load comparison:</strong> {escape(str(error))}",
+            )
+        finally:
+            waiter = None
+        if not destroyed:
+            doc.add_next_tick_callback(publish)
 
     doc.add_next_tick_callback(initialize)

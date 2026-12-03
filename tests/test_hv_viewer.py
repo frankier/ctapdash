@@ -1,3 +1,4 @@
+import asyncio
 from pathlib import Path
 from unittest.mock import patch
 
@@ -135,6 +136,10 @@ def test_comparison_view_uses_one_webgl_figure_with_overlaid_layers(
     ):
         doc = Document()
         venn_time_series_bokeh(doc)
+        (prepare,) = doc.session_callbacks
+        asyncio.run(prepare.callback())
+        (publish,) = doc.session_callbacks
+        publish.callback()
 
     figure = doc.get_model_by_name("comparison-plot")
     custom = list(figure.select({"type": VennTimeSeriesRenderer}))
