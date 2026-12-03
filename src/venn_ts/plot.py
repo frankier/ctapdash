@@ -908,7 +908,7 @@ def _stats_extrema(stats, participant, step, channels):
 
 
 def venn_time_series_bokeh(doc):
-    """Build immediately with cached stats, or await them without blocking Bokeh."""
+    """Open the initial comparison once its statistics and range pyramids are ready."""
     from bokeh.models import Div
     from markupsafe import escape
 
@@ -921,11 +921,27 @@ def venn_time_series_bokeh(doc):
         doc.add_root(Div(text=_NO_USABLE_STEPS))
         return
     stats = DATASET_STATS.get_cached(dataset.source_path)
-    if stats is not None:
+    warmer = REGISTERED.get(str(dataset.source_path))
+
+    def next_pending_overview():
+        if warmer is None:
+            return None
+        # The initial selectors use the first two usable steps (one twice if alone).
+        for _, directory in dataset.get_step_sets(usable=True)[:2]:
+            file = dataset.source_path, directory / (dataset.participant + ".set")
+            if not warmer.ready("rangepyramid", file):
+                return file
+        return None
+
+    if stats is not None and next_pending_overview() is None:
         _build_comparison(doc, dataset, stats)
         return
 
-    loading = Div(text="Checking step sets...")
+    loading = Div(
+        text="Preparing EEG overview..."
+        if stats is not None
+        else "Checking step sets..."
+    )
     doc.add_root(loading)
     destroyed = False
 
@@ -939,8 +955,7 @@ def venn_time_series_bokeh(doc):
         if destroyed:
             return
         try:
-            warmer = REGISTERED.get(str(dataset.source_path))
-            if warmer is not None:
+            if stats is None and warmer is not None:
                 for _, directory in steps:
                     file = (
                         dataset.source_path,
@@ -956,15 +971,31 @@ def venn_time_series_bokeh(doc):
             if not dataset.get_step_sets(usable=True):
                 loading.text = _NO_USABLE_STEPS
                 return
-            loading.text = "Loading comparison statistics..."
-            stats = await DATASET_STATS.get(dataset.source_path)
-            if destroyed:
+            comparison_stats = stats
+            if comparison_stats is None:
+                loading.text = "Loading comparison statistics..."
+                comparison_stats = await DATASET_STATS.get(dataset.source_path)
+                if destroyed:
+                    return
+            loading.text = "Preparing EEG overview..."
+            while file := next_pending_overview():
+                try:
+                    await warmer.hurry("rangepyramid", file)
+                except CacheJobError:
+                    # Failed steps are excluded on the next selection pass.
+                    pass
+                if destroyed:
+                    return
+            if not dataset.get_step_sets(usable=True):
+                loading.text = _NO_USABLE_STEPS
                 return
             doc.remove_root(loading)
-            _build_comparison(doc, dataset, stats)
+            _build_comparison(doc, dataset, comparison_stats)
         except Exception as error:
             if not destroyed:
-                loading.text = f"<strong>Unable to load comparison statistics:</strong> {escape(str(error))}"
+                loading.text = (
+                    f"<strong>Unable to load comparison:</strong> {escape(str(error))}"
+                )
                 if loading not in doc.roots:
                     doc.add_root(loading)
 

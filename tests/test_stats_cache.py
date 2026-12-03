@@ -183,7 +183,7 @@ def test_direct_bokeh_checks_participant_before_stats(tmp_path, monkeypatch, hea
             problems[file] = problem
             raise problem
 
-    warmer = SimpleNamespace(hurry=hurry, problem=problems.get)
+    warmer = SimpleNamespace(hurry=hurry, problem=problems.get, ready=lambda *_: True)
     monkeypatch.setitem(REGISTERED, str(tmp_path), warmer)
     monkeypatch.setattr(ObservationData, "from_bokeh_doc", lambda doc: dataset)
     monkeypatch.setattr(DATASET_STATS, "get_cached", lambda root: None)
@@ -216,6 +216,48 @@ def test_direct_bokeh_checks_participant_before_stats(tmp_path, monkeypatch, hea
             doc.roots[0].text
             == "No usable step sets are available for this participant."
         )
+
+
+@pytest.mark.parametrize("fail_first", [False, True])
+def test_cached_stats_wait_for_selected_overviews(tmp_path, monkeypatch, fail_first):
+    import venn_ts.plot as plot
+
+    from tests.dummy_data import write_eeglab
+
+    paths = [write_eeglab(tmp_path / f"{step}_step", stem="p") for step in range(1, 5)]
+    dataset = ObservationData(tmp_path, "p")
+    doc = Document()
+    ready = set()
+    problems = {}
+    requested = []
+    built = []
+
+    async def hurry(kind, file):
+        assert kind == "rangepyramid"
+        assert not built
+        assert doc.roots[0].text == "Preparing EEG overview..."
+        requested.append(file[1])
+        if fail_first and file[1] == paths[0]:
+            problems[file] = CacheJobError(job_key(kind, file), "bad overview")
+            raise problems[file]
+        ready.add(file)
+
+    warmer = SimpleNamespace(
+        hurry=hurry, problem=problems.get, ready=lambda kind, file: file in ready
+    )
+    monkeypatch.setitem(REGISTERED, str(tmp_path), warmer)
+    monkeypatch.setattr(ObservationData, "from_bokeh_doc", lambda doc: dataset)
+    monkeypatch.setattr(DATASET_STATS, "get_cached", lambda root: stats_fixture())
+    monkeypatch.setattr(plot, "_build_comparison", lambda *args: built.append(args))
+    venn_time_series_bokeh(doc)
+    assert not built
+    asyncio.run(next(iter(doc.session_callbacks)).callback())
+    assert requested == paths[: 3 if fail_first else 2]
+    assert len(built) == 1
+
+    # A second session can build immediately with the same ready overviews.
+    venn_time_series_bokeh(Document())
+    assert len(built) == 2
 
 
 def test_registration_and_shutdown_invalidate(tmp_path, monkeypatch):
