@@ -123,7 +123,6 @@ def _build_comparison(doc, dataset, steps):
         Dialog,
         Div,
         FixedTicker,
-        Range1d,
         Select,
         Toggle,
         Tooltip,
@@ -133,6 +132,7 @@ def _build_comparison(doc, dataset, steps):
     from markupsafe import escape
     from bokeh.models.dom import HTML
 
+    from venn_ts.navigation import navigation_frame, navigation_layout
     from venn_ts.domain import ComparisonDomain
     from venn_ts.domain_axis import configure_domain_axis, update_epoch_markers
     from workingtitle.bokeh.widgets import HelpIcon, checkbox, control_group, enabled
@@ -559,7 +559,7 @@ def _build_comparison(doc, dataset, steps):
             renderer.lines_visible = 1 in layers.active
 
     def rebuild(_attr, _old, _new):
-        nonlocal initial_plot
+        nonlocal initial_plot, initial_layout
         if stats is None:
             return
         event_controls.detach()
@@ -713,10 +713,21 @@ def _build_comparison(doc, dataset, steps):
             initial_plot = None
             plot.axis.visible = True
             plot.grid.visible = True
-            plot.x_range = Range1d(
-                *initial_x_range, bounds=x_bounds, min_interval=x_floor or None
+            plot.x_range.update(
+                start=initial_x_range[0],
+                end=initial_x_range[1],
+                bounds=x_bounds,
+                min_interval=x_floor or None,
+                reset_start=initial_x_range[0],
+                reset_end=initial_x_range[1],
             )
-            plot.y_range = Range1d(*initial_y_range, bounds=y_range)
+            plot.y_range.update(
+                start=initial_y_range[0],
+                end=initial_y_range[1],
+                bounds=y_range,
+                reset_start=initial_y_range[0],
+                reset_end=initial_y_range[1],
+            )
             plot.background_fill_color = colors()[0]
             plot.renderers.append(renderer)
             event_controls.attach(plot, domain, selected_steps)
@@ -778,12 +789,16 @@ def _build_comparison(doc, dataset, steps):
                     )
 
             renderer.on_change("epoch_selection", select_epoch)
-            from venn_ts.navigation import navigation_frame
 
             plot.name = "comparison-plot"
             plot_frame = navigation_frame(
-                plot, x_bounds, y_range, min_interval=x_floor or None
+                plot,
+                x_bounds,
+                y_range,
+                min_interval=x_floor or None,
+                layout=initial_layout if first_render else None,
             )
+            initial_layout = None
             minimap = plot_frame.select_one({"name": "time-minimap"})
             configure_domain_axis(minimap, domain, epochs=False)
             if not first_render:
@@ -879,7 +894,8 @@ def _build_comparison(doc, dataset, steps):
     initial_plot.add_tools(fullscreen.action())
     initial_plot.axis.visible = False
     initial_plot.grid.visible = False
-    plot_holder.children = [loading, initial_plot]
+    initial_layout = navigation_layout(initial_plot)
+    plot_holder.children = [loading, initial_layout]
     doc.add_root(viewer_frame)
     doc.title = "Step set time series comparison"
 

@@ -11,13 +11,26 @@ from workingtitle.bokeh.ranges import range_scrollbar
 from venn_ts.channel_axis import ChannelAxis
 
 
-def navigation_frame(plot, x_bounds, y_bounds, min_interval=None):
+def navigation_layout(plot):
+    """Mount the plot in its final parent before its range controls are available."""
+    plot.margin = 0
+    return column(
+        row(plot, spacing=0, margin=0, sizing_mode="stretch_both"),
+        spacing=0,
+        margin=0,
+        min_height=plot.min_height + 73,
+        sizing_mode="stretch_both",
+    )
+
+
+def navigation_frame(plot, x_bounds, y_bounds, min_interval=None, *, layout=None):
     """Keep tracks and overview scales on the plot's actual frame, after layout.
 
     The overview ranges are deliberately separate from the viewport ranges.
     Only the handle positions change when the user pans or zooms.
     """
-    plot.margin = 0
+    if layout is None:
+        layout = navigation_layout(plot)
     horizontal = range_scrollbar(plot.x_range, x_bounds, "horizontal", min_interval)
     vertical = range_scrollbar(plot.y_range, y_bounds, "vertical")
     common = dict(
@@ -95,14 +108,8 @@ def navigation_frame(plot, x_bounds, y_bounds, min_interval=None):
         margin=0,
         sizing_mode="stretch_width",
     )
-    layout = column(
-        row(plot, side, spacing=0, margin=0, sizing_mode="stretch_both"),
-        bottom,
-        spacing=0,
-        margin=0,
-        min_height=plot.min_height + 73,
-        sizing_mode="stretch_both",
-    )
+    layout.children[0].children.append(side)
+    layout.children.append(bottom)
     align = CustomJS(
         name="align-range-navigation",
         args=dict(
