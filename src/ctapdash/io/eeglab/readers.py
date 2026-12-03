@@ -21,6 +21,7 @@ from mne.io.eeglab.eeglab import (
     _set_dig_montage_in_init,
 )
 
+from .events import EventMetadata
 from .mmap import _check_sample_size, mmap_eeglab
 
 
@@ -84,6 +85,7 @@ class CtapRawEEGLAB(BaseRaw):
         eeg = _check_load_mat(input_fname, uint16_codec, preload=False)
         if eeg.trials != 1:
             raise ValueError("Raw files must contain exactly one trial")
+        self.event_metadata = EventMetadata.from_eeg(eeg)
         self.sample_source = _external_sample_source(
             input_fname, eeg, type(self).__name__
         )
@@ -165,6 +167,7 @@ class CtapEpochEEGLAB(BaseEpochs):
             raise ValueError(
                 "The file does not contain epochs (trials must be greater than 1)"
             )
+        self.event_metadata = EventMetadata.from_eeg(eeg)
         self.sample_source = _external_sample_source(
             input_fname, eeg, type(self).__name__
         )

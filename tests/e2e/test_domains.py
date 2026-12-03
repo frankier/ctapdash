@@ -1,5 +1,7 @@
 """The real VennDiff viewer with continuous and overlapping epoched files."""
 
+import re
+
 import numpy as np
 import pytest
 from playwright.sync_api import expect
@@ -208,7 +210,7 @@ def test_pager_gutter_overlap_and_hover_priority(page, dashboard_url):
         page.evaluate(
             f"""() => {MODELS}.find(m => m.name === 'comparison-plot' && Bokeh.index.find_one(m) != null).min_border_top"""
         )
-        == 29
+        == 29 + 3 * 19  # Shared events and two overlapping epoch strips.
     )
 
 
@@ -319,11 +321,15 @@ def test_shared_marker_strip_and_loading_overlay(page, dashboard_url):
                 markers: markers.length, labels: markers.flatMap(m => m.labels)}};
         }}""")
 
+    page.get_by_label("Show epoch selector").uncheck()
+    page.wait_for_function(
+        f"() => {MODELS}.find(m => m.name === 'comparison-plot').min_border_top === 48"
+    )
     initial = geometry()
     choose(page, "domain-mode", "intersection")
     shared = geometry()
     assert shared["top"] == pytest.approx(initial["top"], abs=1)
-    assert shared["gutter"] == 29
+    assert shared["gutter"] == 29 + 19
     assert shared["markers"] == 2
     assert "↶" in shared["labels"]
     assert "//" in shared["labels"]
@@ -356,3 +362,197 @@ def test_shared_marker_strip_and_loading_overlay(page, dashboard_url):
         return m?.ready && m.segment_counts.length === 1;
     }}""")
     assert geometry()["top"] == pytest.approx(initial["top"], abs=1)
+    expect(page.get_by_label("Filter events by epoch")).to_be_disabled()
+    expect(page.get_by_role("group", name="Epochs", exact=True)).to_be_hidden()
+
+
+def test_event_gutter_inspection_filters_and_epoch_selection(page, dashboard_url):
+    open_viewer(page, dashboard_url)
+    surface = page.locator(".event-gutter canvas")
+    show = page.get_by_label("Show events", exact=True)
+    expect(show).to_be_checked()
+    selector = page.get_by_role("group", name="Epochs", exact=True).get_by_label(
+        "Show epoch selector"
+    )
+    expect(selector).to_be_checked()
+    show.uncheck()
+    expect(surface).to_be_visible()
+    selector.uncheck()
+    expect(surface).to_be_hidden()
+    show.check()
+    expect(surface).to_be_visible()
+
+    step_filter = page.get_by_role("group", name="Show step sets", exact=True)
+    rough = step_filter.get_by_role("checkbox", name="2_rough_clean")
+    gutter = f"{MODELS}.find(m => m.type === 'venn_ts.event_gutter.EventGutter' && Bokeh.index.find_one(m))"
+    rough.uncheck()
+    page.wait_for_function(f"() => ({gutter}).marks.length === 0")
+    rough.check()
+    page.wait_for_function(f"() => ({gutter}).marks.some(m=>m[2]===1)")
+    # Two copies of the same step guarantee exact coincident onsets.
+    choose(page, "step-a", "2")
+    expect(step_filter.get_by_role("checkbox")).to_have_count(1)
+
+    def click_at(expression):
+        page.wait_for_function(f"() => ({gutter}).marks.length > 0")
+        point = page.evaluate(f"""() => {{
+            const m = {gutter}, view = Bokeh.index.find_one(m);
+            const [time,lane] = {expression};
+            return {{x:view.coordinates.x_scale.compute(time),y:lane*19+9}};
+        }}""")
+        surface.hover(position=point)
+        if expression == "m.marks[0]":
+            expect(page.locator(".event-hover-guide")).to_be_visible()
+        surface.click(position=point)
+
+    def hover_at(expression, y_offset):
+        point = page.evaluate(f"""() => {{
+            const m = {gutter}, view = Bokeh.index.find_one(m);
+            const [time,lane] = {expression};
+            return {{x:view.coordinates.x_scale.compute(time),y:lane*19+{y_offset}}};
+        }}""")
+        surface.hover(position=point)
+
+    guide = page.locator(".event-hover-guide")
+    hover_at("m.marks.at(-1)", 8)
+    expect(guide).to_have_css("background-color", "rgba(0, 0, 0, 0.5)")
+    expect(guide).to_have_css("width", "1px")
+    # The last event spans 0.2 samples. Magnifying the same onset makes
+    # the duration resolvable in screen pixels.
+    plot = (
+        f"{MODELS}.find(m => m.name === 'comparison-plot' && Bokeh.index.find_one(m))"
+    )
+    initial_range = state(page)["range"]
+    last_time = page.evaluate(f"() => ({gutter}).marks.at(-1)[0]")
+
+    def set_range(start, end):
+        page.evaluate(
+            f"([start,end]) => ({plot}).x_range.setv({{start,end}})", [start, end]
+        )
+        ready(page)
+
+    set_range(last_time - 0.4, last_time + 0.4)
+    hover_at("m.marks.at(-1)", 8)
+    shading = re.compile(
+        r"linear-gradient.*rgba\(255, 255, 255, 0.5\).*rgba\(0, 0, 0, 0.3\).*rgba\(255, 255, 255, 0.5\)"
+    )
+    expect(guide).to_have_css("background-image", shading)
+    set_range(*initial_range)
+    for expression, offset in [
+        ("m.marks[0]", 8),
+        ("[(m.durations[0][0]+m.durations[0][1])/2,m.durations[0][2]]", 17),
+    ]:
+        hover_at(expression, offset)
+        expect(guide).to_have_css(
+            "background-image",
+            shading,
+        )
+    # Beyond both the label and duration bar, the gap belongs to the onset on its left.
+    gap = "[(m.marks[0][0]+m.marks.at(-1)[0])/2, m.marks[0][1]]"
+    hover_at(gap, 8)
+    expect(guide).to_have_css("background-image", shading)
+    click_at(gap)
+    chooser = page.get_by_text("Choose an event", exact=True)
+    expect(chooser).to_be_visible()
+    choice = page.locator(".slick-row").filter(has_text="A · 2").first
+    choice.hover()
+    expect(guide).to_have_css("background-image", shading)
+    chooser.hover()
+    expect(guide).to_be_hidden()
+    choice.click()
+    expect(
+        page.get_by_role("heading", name="Step A · 2 · Event 1", exact=True)
+    ).to_be_visible()
+    expect(page.get_by_text("eventlatency", exact=True)).to_be_hidden()
+    highlight = page.get_by_label("highlight event on EEG trace", exact=True)
+    expect(highlight).to_be_checked()
+    highlight.hover()
+    expect(guide).to_be_visible()
+    expect(guide).to_have_css("background-image", shading)
+    page.get_by_text("Bottom", exact=True).click()
+    expect(page.get_by_text("latency", exact=True)).to_be_visible()
+    highlight.uncheck()
+    expect(guide).to_be_hidden()
+    page.get_by_role("button", name="Close", exact=True).click()
+
+    click_at("m.marks.at(-1)")
+    page.locator(".slick-row").filter(has_text="B · 2").first.click()
+    expect(
+        page.get_by_role("heading", name="Step B · 2 · Event 3", exact=True)
+    ).to_be_visible()
+    highlight.hover()
+    expect(highlight).not_to_be_checked()
+    expect(guide).to_be_hidden()
+    highlight.check()
+    expect(guide).to_have_css("background-color", "rgba(0, 0, 0, 0.5)")
+    expect(guide).to_be_visible()
+    hover_at(gap, 8)
+    expect(guide).to_have_css("background-image", shading)
+    highlight.hover()
+    expect(guide).to_have_css("width", "1px")
+    highlight.uncheck()
+    page.get_by_role("button", name="Close", exact=True).click()
+
+    filters = page.get_by_role("group", name="Event types", exact=True)
+    rows = filters.locator(".slick-row")
+    bulk_button = filters.get_by_role("button", name="Select all")
+    expect(bulk_button).to_have_css("padding", "1px 5px")
+    bounds = bulk_button.bounding_box()
+    assert rows.first.bounding_box()["y"] >= bounds["y"] + bounds["height"] + 6
+    expect(rows).to_have_count(2)
+    expect(rows.nth(0).locator(".slick-cell")).to_have_text(["", "2", "event"])
+    expect(rows.nth(1).locator(".slick-cell")).to_have_text(["", "1", "blink"])
+    for cell in [2, 1]:
+        rows.nth(0).locator(".slick-cell").nth(cell).click()
+        expect(rows.nth(0).locator("input")).not_to_be_checked()
+        expect(rows.nth(1).locator("input")).to_be_checked()
+        rows.nth(0).locator(".slick-cell").nth(cell).click()
+        expect(rows.nth(0).locator("input")).to_be_checked()
+    rows.nth(0).locator("input").click()
+    page.wait_for_function(f"() => ({gutter}).types.join() === 'blink'")
+    filters.get_by_role("button", name="Select none").click()
+    page.wait_for_function(f"() => ({gutter}).marks.length === 0")
+    filters.get_by_role("button", name="Select all").click()
+    for facet in ("step", "type", "shared"):
+        page.get_by_label("Facet events by").select_option(
+            label={
+                "step": "Pipeline step",
+                "type": "Event type",
+                "shared": "Shared gutter",
+            }[facet]
+        )
+        page.wait_for_function(
+            f"() => ({gutter}).lanes[0] === "
+            + {"step": "'A'", "type": "'event'", "shared": "''"}[facet]
+        )
+    selector.check()
+    page.wait_for_function(f"() => ({gutter}).bands.length > 0")
+    count = page.evaluate(f"() => ({gutter}).marks.length")
+    click_at("((b) => [(b[0]+b[1])/2,b[2]])(m.bands[0])")
+    expect(page.get_by_text("eventlatency", exact=True)).to_be_visible()
+    assert page.evaluate(f"() => ({gutter}).marks.length") == count
+    selector.uncheck()
+    page.get_by_label("Filter events by epoch").check()
+    expect(selector).to_be_checked()
+    page.wait_for_function(f"() => ({gutter}).bands.length > 0")
+    click_at("((b) => [(b[0]+b[1])/2,b[2]])(m.bands[0])")
+    page.wait_for_function(
+        f"() => ({gutter}).epoch.length === 2 && ({gutter}).marks.length === 1"
+    )
+    expect(
+        page.get_by_role("heading", name="Step A · 2 · Epoch 1", exact=True)
+    ).to_be_visible()
+    expect(page.get_by_text("eventlatency", exact=True)).to_be_visible()
+    page.get_by_role("button", name="Close", exact=True).click()
+    click_at("((b) => [(b[0]+b[1])/2,b[2]])(m.bands[0])")
+    expect(page.get_by_text("eventlatency", exact=True)).to_be_visible()
+    click_at("m.marks[0]")
+    expect(
+        page.get_by_role("heading", name="Step A · 2 · Event 1", exact=True)
+    ).to_be_visible()
+    expect(page.get_by_text("eventlatency", exact=True)).to_be_hidden()
+    expect(highlight).not_to_be_checked()
+    highlight.hover()
+    expect(guide).to_be_hidden()
+    highlight.check()
+    expect(guide).to_be_visible()

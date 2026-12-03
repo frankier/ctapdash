@@ -291,7 +291,6 @@ def _build_comparison(doc, dataset, stats):
     )
     epoch_toggle = checkbox(
         "Show epoch starts",
-        visible=False,
         name="epoch-starts-toggle",
     )
     epoch_preferences = {"union": False, "intersection": True}
@@ -411,19 +410,26 @@ def _build_comparison(doc, dataset, stats):
     )
     x_axis_group = control_group(
         title="X-axis",
-        child=column(
-            domain_mode,
-            epoch_toggle,
-        ),
+        child=column(domain_mode),
         margin=(5, 0),
         width_policy="max",
+    )
+    from venn_ts.event_controls import EventControls, EventInspector
+
+    event_inspector = EventInspector(plot_holder)
+    event_controls = EventControls(event_inspector)
+    epochs_group = control_group(
+        "Epochs", column(epoch_toggle, event_controls.selector), visible=False
     )
     controls_sidebar = column(
         markers_group,
         y_axis_group,
         x_axis_group,
+        epochs_group,
+        event_controls.group,
         width_policy="max",
         margin=(0, 0, 0, 5),
+        styles={"overflow-y": "auto", "flex": "1 1 0", "min-height": "0"},
     )
     sidebar = Sidebar.create(
         controls_sidebar,
@@ -431,9 +437,13 @@ def _build_comparison(doc, dataset, stats):
         labels=("« Hide controls", "»"),
         button_widths=(110, 30),
         toggle_options=dict(name="sidebar-toggle"),
-        shell_options=dict(sizing_mode="stretch_height", margin=(10, 0, 0, 5)),
+        shell_options=dict(
+            sizing_mode="stretch_height",
+            margin=(10, 0, 0, 5),
+            styles={"overflow": "hidden"},
+        ),
     )
-    plot_panel = column(plot_holder, sizing_mode="stretch_both")
+    plot_panel = event_inspector.layout
     viewer_frame = column(
         row(sidebar.shell, plot_panel, sizing_mode="stretch_both"),
         sizing_mode="stretch_both",
@@ -569,6 +579,7 @@ def _build_comparison(doc, dataset, stats):
             renderer.lines_visible = 1 in layers.active
 
     def rebuild(_attr, _old, _new):
+        event_controls.detach()
         previous_plot = active_plot[0]
         if previous_plot is not None:
             viewport["x"] = (previous_plot.x_range.start, previous_plot.x_range.end)
@@ -592,7 +603,7 @@ def _build_comparison(doc, dataset, stats):
             if current_pair[0] != pair:
                 epoch_choices.clear()
                 current_pair[0] = pair
-            epoch_toggle.visible = any(source.is_epoched for source in sources)
+            epochs_group.visible = any(source.is_epoched for source in sources)
             domain = ComparisonDomain(sources, domain_mode.value, epoch_choices)
             common = domain.sample_count
             common_channels = [
@@ -730,6 +741,7 @@ def _build_comparison(doc, dataset, stats):
                 background_fill_color=colors()[0],
             )
             plot.renderers.append(renderer)
+            event_controls.attach(plot, domain, selected_steps)
             line_renderers = [
                 plot.multi_line(
                     xs="xs",
@@ -777,6 +789,7 @@ def _build_comparison(doc, dataset, stats):
                 ):
                     epoch_choices[(segment, side)] = index
                     coordinator.select_epoch(segment, side, index)
+                    event_controls.refresh()
                     pagers = json.loads(renderer.epoch_pagers)
                     for pager in pagers:
                         if pager["segment"] == segment and pager["side"] == side:

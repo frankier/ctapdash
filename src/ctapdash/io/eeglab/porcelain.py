@@ -15,7 +15,7 @@ from ctapdash.io.paths import metadata_file_path
 from ctapdash.io.utils import atomic_write
 
 
-_METADATA_CACHE_HEADER = b"CTAPDASH metadata 1\n"
+_METADATA_CACHE_HEADER = b"CTAPDASH metadata 2\n"
 
 
 def cached_path(path):
