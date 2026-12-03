@@ -59,7 +59,7 @@ class EventInspector:
         self.gutter = None
         self.detail_range = []
         self.highlight = checkbox(
-            "highlight even on EEG trace", checked=True, visible=False
+            "highlight event on EEG trace", checked=True, visible=False
         )
         self.highlight.on_change(
             "active", lambda attr, old, new: self.update_highlight()

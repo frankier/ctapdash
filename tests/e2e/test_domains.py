@@ -464,7 +464,7 @@ def test_event_gutter_inspection_filters_and_epoch_selection(page, dashboard_url
         page.get_by_role("heading", name="Step A · 2 · Event 1", exact=True)
     ).to_be_visible()
     expect(page.get_by_text("eventlatency", exact=True)).to_be_hidden()
-    highlight = page.get_by_label("highlight even on EEG trace", exact=True)
+    highlight = page.get_by_label("highlight event on EEG trace", exact=True)
     expect(highlight).to_be_checked()
     highlight.hover()
     expect(guide).to_be_visible()
