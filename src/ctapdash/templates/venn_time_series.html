@@ -3,6 +3,7 @@
 {% block participant_view_content %}
     {% include "_recording_problems.html" %}
     <div class="bokeh-host flex-1 min-h-[500px] w-full [&>div]:h-full">
+        <p role="status" class="has-[~div>*]:hidden">Preparing EEG overview...</p>
         {{ venn_time_series }}
     </div>
 {% endblock %}

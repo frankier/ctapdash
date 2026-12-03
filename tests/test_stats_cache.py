@@ -160,7 +160,7 @@ def test_direct_bokeh_miss(tmp_path, monkeypatch, destroy, error):
     if error:
         assert "stats worker failed" in doc.roots[0].text
     if destroy:
-        assert doc.roots[0].text == "Loading comparison statistics..."
+        assert doc.roots[0].text == "Preparing EEG overview..."
 
 
 @pytest.mark.parametrize("healthy", [False, True])
@@ -191,7 +191,7 @@ def test_direct_bokeh_checks_participant_before_stats(tmp_path, monkeypatch, hea
 
     async def get(root):
         assert calls == [bad, good]
-        assert doc.roots[0].text == "Loading comparison statistics..."
+        assert doc.roots[0].text == "Preparing EEG overview..."
         return stats_fixture()
 
     get_stats = AsyncMock(side_effect=get)
@@ -203,7 +203,7 @@ def test_direct_bokeh_checks_participant_before_stats(tmp_path, monkeypatch, hea
         lambda doc, dataset, stats: built.extend(dataset.get_step_sets(usable=True)),
     )
     venn_time_series_bokeh(doc)
-    assert doc.roots[0].text == "Checking step sets..."
+    assert doc.roots[0].text == "Preparing EEG overview..."
     callback = next(iter(doc.session_callbacks))
     asyncio.run(callback.callback())
     if healthy:
@@ -293,7 +293,7 @@ def test_registration_and_shutdown_invalidate(tmp_path, monkeypatch):
         worker.close()
 
 
-def test_http_viewer_waits_for_stats(tmp_path, monkeypatch):
+def test_http_viewer_embeds_before_cache_waits(tmp_path, monkeypatch):
     import ctapdash.webapp as webapp
 
     request = SimpleNamespace(query_params={"participant": "p"})
@@ -303,23 +303,21 @@ def test_http_viewer_waits_for_stats(tmp_path, monkeypatch):
     monkeypatch.setattr(
         webapp,
         "participant_context",
-        lambda *args, **kwargs: {"source": "s", "participant": "p"},
+        lambda *args, **kwargs: {"source": "s", "participant": "p", "step_sets": []},
     )
     monkeypatch.setattr(
         ObservationData, "from_request", lambda *args, **kwargs: dataset
     )
-    monkeypatch.setattr(webapp, "_wait_metadata", AsyncMock())
-    get = AsyncMock(return_value=stats_fixture())
-    monkeypatch.setattr(DATASET_STATS, "get", get)
-
-    def embed(*args, **kwargs):
-        get.assert_awaited_once_with(tmp_path)
-        return "embedded"
-
-    monkeypatch.setattr(webapp, "bokeh_document", embed)
+    metadata = AsyncMock()
+    stats = AsyncMock()
+    monkeypatch.setattr(webapp, "_wait_metadata", metadata)
+    monkeypatch.setattr(DATASET_STATS, "get", stats)
+    monkeypatch.setattr(webapp, "bokeh_document", lambda *args, **kwargs: "embedded")
     monkeypatch.setattr(
         webapp.templates, "TemplateResponse", lambda *args, **kwargs: kwargs["context"]
     )
     assert (
         asyncio.run(webapp.venn_time_series(request))["venn_time_series"] == "embedded"
     )
+    metadata.assert_not_awaited()
+    stats.assert_not_awaited()

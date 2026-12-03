@@ -318,16 +318,10 @@ async def participant_step_sets_fragment(request, params):
 @query_params()
 async def venn_time_series(request):
     """Serve the multichannel step set comparison viewer."""
-    # If there's not participant, just pick the first one
-    default_participant = None
-    context = participant_context(request, default_participant=default_participant)
-    dataset = ObservationData.from_request(
-        request, default_participant=default_participant
-    )
-    await _wait_metadata(request, dataset, dataset.get_step_sets())
-    await DATASET_STATS.get(dataset.source_path)
+    context = participant_context(request)
+    dataset = ObservationData.from_request(request)
     context["recording_problems"] = _recording_problems(
-        dataset.source_path, dataset.get_step_sets(), dataset.participant
+        dataset.source_path, context["step_sets"], dataset.participant
     )
     context["view"] = "venn_time_series"
     context["venn_time_series"] = bokeh_document(

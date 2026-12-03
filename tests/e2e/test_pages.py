@@ -149,8 +149,17 @@ def test_step_without_participant_recording(page, dashboard_url):
 
 def test_venndiff_eeg(page, dashboard_url):
     visit(page, dashboard_url, "/participant/overview" + QUERY)
-    page.locator("#viewer").get_by_role("link", name="Venndiff EEG viewer").click()
+    autoload = []
+    autoload_url = re.compile(r"/venn-time-series/autoload\.js\?")
+    page.route(autoload_url, lambda route: autoload.append(route))
+    with page.expect_request(autoload_url):
+        page.locator("#viewer").get_by_role("link", name="Venndiff EEG viewer").click()
+    preparing = page.get_by_role("status").filter(has_text="Preparing EEG overview...")
+    expect(preparing).to_be_visible()
+    expect(page.get_by_role("link", name="Classic EEG viewer")).to_be_visible()
+    autoload.pop().continue_()
     expect(page.locator(".bokeh-host canvas").first).to_be_visible(timeout=60000)
+    expect(preparing).to_be_hidden()
     step_selectors = page.locator("select:visible").filter(
         has=page.locator('option[value="1"]')
     )
