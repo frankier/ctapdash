@@ -142,3 +142,10 @@ uv run ctapdash --config /tmp/ctap-dummy/conf.toml
 No reference participant files are required or copied. The generated `TAPPED`
 directory mirrors the numbered step sets, logs, and quality-control
 layout of CTAP output.
+
+Place a resolved ctapinputs v1 manifest at `TAPPED/ctap-job.json` to show the
+configured calls under Dataset Overview. Each configured dashboard source points
+to an instance's analysis directory. The relative analysis path selects the
+matching pipeline, including after moving the TAPPED tree. The participant
+selector includes planned cases with zero observed checkpoints. Existing runs
+without a matching manifest continue to use directory and log discovery.

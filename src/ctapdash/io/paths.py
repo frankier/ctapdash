@@ -1,5 +1,7 @@
 from natsort import natsorted
 
+from ctapdash.io.manifest import planned_steps
+
 from dataclasses import dataclass
 from pathlib import Path
 import re
@@ -130,6 +132,13 @@ def _qc_logged_step_sets(root, function, steps):
 
 def qc_step_options(root, function, steps):
     """Group QC step labels by step set, retaining the original selection keys."""
+    planned, _ = planned_steps(root)
+    coordinates = {
+        (s.qcSet, c.funAtSet): s.id
+        for s in planned
+        for c in s.calls
+        if c.operation.removeprefix("ctap:") == function
+    }
     logged = _qc_logged_step_sets(root, function, steps)
     directories = {}
     for path in root.iterdir():
@@ -146,6 +155,7 @@ def qc_step_options(root, function, steps):
         step_set, step, suffix = match.groups()
         names = logged.get(key) or directories.get(int(step_set), [])
         group = next(iter(names)) if len(names) == 1 else f"Step set {step_set}"
+        group = coordinates.get((int(step_set), int(step)), group)
         label = f"Step {step}"
         if suffix:
             label += f" · {suffix}"
@@ -183,12 +193,16 @@ def collect_step_sets(root_path):
                 files[filename.stem] += 1
 
     step_sets.sort()
+    planned, cases = planned_steps(root_path)
+    for case in cases:
+        files.setdefault(case, 0)
     files = [(-count, filename) for filename, count in files.items()]
     files.sort()
 
     return {
         "participants": [(filename, -count) for count, filename in files],
         "step_sets": step_sets,
+        "planned_steps": planned,
     }
 
 

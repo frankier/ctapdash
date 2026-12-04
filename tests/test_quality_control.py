@@ -76,3 +76,43 @@ def test_qc_names_prefer_logged_ids_and_fall_back_when_ambiguous(tmp_path):
         "Step set 3": [("set3_fun7-badchans", "Step 7 · badchans")],
         "Step set 4": [("set4_fun1", "Step 1")],
     }
+
+
+def test_branch_manifest_coordinates_and_unsaved_cases(tmp_path):
+    import json
+    from ctapdash.io.paths import collect_step_sets
+
+    tapped = tmp_path / "TAPPED"
+    root = tapped / "pipe1A/pipe2C/tppd"
+    root.mkdir(parents=True)
+    job = {
+        "format": "ctap-job",
+        "schemaVersion": 1,
+        "plan": {
+            "cases": ["case"],
+            "instances": [
+                {
+                    "analysisRoot": "pipe1A/pipe2C/tppd",
+                    "stepSets": [
+                        {
+                            "id": "1_cut_blinks",
+                            "save": False,
+                            "qcSet": 5,
+                            "calls": [
+                                {
+                                    "operation": "ctap:CTAP_detect_bad_comps",
+                                    "args": {},
+                                    "funAtSet": 2,
+                                }
+                            ],
+                        }
+                    ],
+                }
+            ],
+        },
+    }
+    (tapped / "ctap-job.json").write_text(json.dumps(job))
+    assert collect_step_sets(root)["participants"] == [("case", 0)]
+    assert qc_step_options(root, "CTAP_detect_bad_comps", ["set5_fun2-blink"]) == {
+        "1_cut_blinks": [("set5_fun2-blink", "Step 2 · blink")]
+    }
