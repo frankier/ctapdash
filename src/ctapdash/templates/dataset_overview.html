@@ -4,6 +4,20 @@
     <div class="p-4">
         <h1 class="text-2xl font-bold">Dataset Overview</h1>
 
+        {% if planned_steps %}
+            <h2 class="text-xl my-2 mt-4">Configured pipeline</h2>
+            {% for step in planned_steps %}
+                <details class="my-2">
+                    <summary>{{ step.id }} · {{ step.calls|length }} calls · {{ "checkpoint enabled" if step.save else "checkpoint disabled" }}</summary>
+                    <ol class="ml-8 list-decimal">
+                        {% for call in step.calls %}
+                            <li>{{ call.operation }}{% if call.args %} <code class="break-all">{{ call.args|tojson }}</code>{% endif %}</li>
+                        {% endfor %}
+                    </ol>
+                </details>
+            {% endfor %}
+        {% endif %}
+
         <h3 class="text-xl my-2 mt-4">Participants</h3>
         <div class="max-w-full overflow-x-auto">
             <table class="border-collapse text-sm">
