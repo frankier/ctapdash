@@ -139,7 +139,7 @@ def qc_step_options(root, function, steps):
         (s.qcSet, c.funAtSet): s.id
         for s in planned
         for c in s.calls
-        if c.operation in (operation_for_function(function), function)
+        if c.operation == operation_for_function(function)
     }
     logged = _qc_logged_step_sets(root, function, steps)
     directories = {}

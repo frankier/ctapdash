@@ -78,10 +78,7 @@ def test_qc_names_prefer_logged_ids_and_fall_back_when_ambiguous(tmp_path):
     }
 
 
-@pytest.mark.parametrize(
-    "operation", ["ctap:detect_bad_comps", "ctap:CTAP_detect_bad_comps"]
-)
-def test_branch_manifest_coordinates_and_unsaved_cases(tmp_path, operation):
+def test_branch_manifest_coordinates_and_unsaved_cases(tmp_path):
     import json
     from ctapdash.io.paths import collect_step_sets
 
@@ -103,7 +100,7 @@ def test_branch_manifest_coordinates_and_unsaved_cases(tmp_path, operation):
                             "qcSet": 5,
                             "calls": [
                                 {
-                                    "operation": operation,
+                                    "operation": "ctap:detect_bad_comps",
                                     "args": {},
                                     "funAtSet": 2,
                                 }
