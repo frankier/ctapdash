@@ -3,12 +3,12 @@
 from functools import lru_cache
 from pathlib import Path
 
-from ctapinputs.manifest import Job
+from ctapinputs.manifest import display_plan
 
 
 @lru_cache(maxsize=8)
 def _load(path, mtime_ns, size):
-    return Job.model_validate_json(path.read_bytes()).plan
+    return display_plan(path.read_bytes())
 
 
 def planned_steps(root):

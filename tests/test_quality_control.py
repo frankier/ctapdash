@@ -116,3 +116,68 @@ def test_branch_manifest_coordinates_and_unsaved_cases(tmp_path):
     assert qc_step_options(root, "CTAP_detect_bad_comps", ["set5_fun2-blink"]) == {
         "1_cut_blinks": [("set5_fun2-blink", "Step 2 · blink")]
     }
+
+
+def test_unbound_design_labels_selected_branch_steps(tmp_path):
+    import json
+    from ctapdash.io.paths import collect_step_sets
+
+    tapped = tmp_path / "TAPPED"
+    root = tapped / "parent/child/tppd"
+    root.mkdir(parents=True)
+    job = {
+        "format": "ctap-job",
+        "schemaVersion": 1,
+        "design": {
+            "recipe": {"source": "absent.xlsx", "arguments": []},
+            "pipelines": [
+                {
+                    "id": "clean",
+                    "stepSets": [
+                        {"id": "prepare", "calls": []},
+                        {
+                            "id": "blink",
+                            "save": False,
+                            "calls": [
+                                {"id": "a", "operation": "ctap:peek_data", "args": {}},
+                                {
+                                    "id": "b",
+                                    "operation": "ctap:detect_bad_comps",
+                                    "args": {"bounds": [-1, 1]},
+                                },
+                            ],
+                        },
+                    ],
+                }
+            ],
+            "instances": [
+                {
+                    "id": "parent",
+                    "pipeline": "clean",
+                    "selected": ["prepare"],
+                    "analysisRoot": "parent/tppd",
+                },
+                {
+                    "id": "child",
+                    "pipeline": "clean",
+                    "selected": ["blink"],
+                    "setOffset": 3,
+                    "source": {
+                        "kind": "checkpoint",
+                        "instanceId": "parent",
+                        "stepSetId": "prepare",
+                    },
+                    "analysisRoot": "parent/child/tppd",
+                },
+            ],
+        },
+    }
+    (tapped / "ctap-job.json").write_text(json.dumps(job))
+    overview = collect_step_sets(root)
+    assert overview["participants"] == []
+    (step,) = overview["planned_steps"]
+    assert (step.id, step.qcSet, step.save) == ("blink", 5, False)
+    assert step.calls[1].args == {"bounds": [-1, 1]}
+    assert qc_step_options(root, "CTAP_detect_bad_comps", ["set5_fun2-blink"]) == {
+        "blink": [("set5_fun2-blink", "Step 2 · blink")]
+    }
