@@ -6,6 +6,7 @@ readme = "README.md"
 license = { file = "LICENCE" }
 requires-python = ">=3.14"
 dependencies = [
+    "ctapinputs",
     "matplotlib>=3.10.9",
     "mne[hdf5]>=1.13.2",
     "natsort>=8.4.0",
@@ -46,3 +47,4 @@ testpaths = ["tests"]
 
 [tool.uv.sources]
 workingtitle = { git = "https://github.com/frankier/workingtitle.git" }
+ctapinputs = { git = "https://github.com/frankier/ctapinputs.git" }

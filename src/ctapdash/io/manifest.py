@@ -2,38 +2,8 @@
 
 from functools import lru_cache
 from pathlib import Path
-from typing import Literal
 
-from pydantic import BaseModel, ValidationError
-
-
-class Call(BaseModel):
-    operation: str
-    funAtSet: int
-    args: dict
-
-
-class StepSet(BaseModel):
-    id: str
-    qcSet: int
-    save: bool
-    calls: list[Call]
-
-
-class Instance(BaseModel):
-    analysisRoot: str
-    stepSets: list[StepSet]
-
-
-class Plan(BaseModel):
-    instances: list[Instance]
-    cases: list[str]
-
-
-class Job(BaseModel):
-    format: Literal["ctap-job"]
-    schemaVersion: Literal[1]
-    plan: Plan
+from ctapinputs.manifest import Job
 
 
 @lru_cache(maxsize=8)
@@ -48,7 +18,7 @@ def planned_steps(root):
     try:
         stat = path.stat()
         plan = _load(path, stat.st_mtime_ns, stat.st_size)
-    except OSError, ValidationError, ValueError:
+    except OSError, ValueError:
         return [], []
     relative = root.relative_to(tapped).as_posix()
     matches = [run for run in plan.instances if run.analysisRoot == relative]
