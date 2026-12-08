@@ -352,7 +352,7 @@ test = [
 [[package]]
 name = "ctapinputs"
 version = "0.1.0"
-source = { git = "https://github.com/frankier/ctapinputs.git#21301b4832de577bbb2f7fec14e083c0cc3c768a" }
+source = { git = "https://github.com/frankier/ctapinputs.git#85b2e74b0afdec9493857df8608707bf809d96ba" }
 dependencies = [
     { name = "jsonschema" },
     { name = "pydantic" },
