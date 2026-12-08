@@ -1,5 +1,7 @@
 from natsort import natsorted
 
+from ctapinputs.operations import operation_for_function
+
 from ctapdash.io.manifest import planned_steps
 
 from dataclasses import dataclass
@@ -137,7 +139,7 @@ def qc_step_options(root, function, steps):
         (s.qcSet, c.funAtSet): s.id
         for s in planned
         for c in s.calls
-        if c.operation.removeprefix("ctap:") == function
+        if c.operation in (operation_for_function(function), function)
     }
     logged = _qc_logged_step_sets(root, function, steps)
     directories = {}
