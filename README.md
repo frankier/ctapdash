@@ -145,7 +145,7 @@ layout of CTAP output.
 
 To browse a branched study, place its ctapinputs v1 design or resolved job at
 `TAPPED/ctap-job.json` and configure `TAPPED/` as a single source. The study
-overview shows the pipeline graph and a single participant list across its
+overview shows the pipeline tree and a single participant list across its
 branches. Select a participant to browse their recordings. The overview table,
 Classic EEG viewer, channel statistics and Venndiff identify recordings by
 branch and step set. Venndiff can overlay recordings from different branches in one comparison. Logs and QC also retain their branch of origin.

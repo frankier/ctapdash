@@ -160,7 +160,7 @@ def qc_step_options(root, function, steps):
         group = coordinates.get((int(step_set), int(step)), group)
         label = f"Step {step}"
         if suffix:
-            label += f" · {suffix}"
+            label += f" ({suffix})"
         options.setdefault(group, []).append((key, label))
     return options
 

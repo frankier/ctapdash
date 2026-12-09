@@ -1,16 +1,17 @@
 {% extends "dataset_base.html" %}
+{% from "_pipeline_labels.html" import step_label, output_status %}
 
 {% block dataset_content %}
     <div class="p-4">
         <h1 class="text-2xl font-bold">Dataset Overview</h1>
 
-        {% if output_missing %}<p>Output directory missing.</p>{% endif %}
+        {% if output_missing %}{{ output_status(false) }}{% endif %}
         {% if request.query_params.get("missing_case") %}<p>No participant entry for {{ request.query_params["missing_case"] }} in this branch.</p>{% endif %}
         {% if planned_steps %}
             <h2 class="text-xl my-2 mt-4">Configured pipeline</h2>
             {% for step in planned_steps %}
                 <details class="my-2" id="step-{{ step.id }}">
-                    <summary>{{ step.id }} · {{ step.calls|length }} calls · {{ "checkpoint enabled" if step.save else "checkpoint disabled" }}</summary>
+                    <summary>{{ step_label(step) }}</summary>
                     <ol class="ml-8 list-decimal">
                         {% for call in step.calls %}
                             <li>{{ call.operation }}{% if call.args %} <code class="break-all">{{ call.args|tojson }}</code>{% endif %}</li>
