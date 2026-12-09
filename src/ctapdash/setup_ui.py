@@ -12,6 +12,7 @@ from starlette.exceptions import HTTPException
 from starlette.responses import RedirectResponse
 from starlette.routing import Route
 
+from ctapdash.io.manifest import read_study, analysis_directories
 from ctapdash import config
 from ctapdash.config import SETTINGS
 
@@ -60,10 +61,19 @@ def _render(request, *, modal=False, changed=False, **extra):
     from ctapdash.webapp import templates
 
     session = _session(request)
+    counts = {}
+    for name, directory in SETTINGS.sources.items():
+        try:
+            study = read_study(directory)
+        except ValueError, OSError:
+            continue
+        if study:
+            counts[name] = len(study.instances)
     response = templates.TemplateResponse(
         request,
         "setup.html",
         context={
+            "study_counts": counts,
             "token": TOKEN,
             "native": session is not None and session.native,
             "modal": modal,
@@ -99,7 +109,7 @@ _STEP_SET_NAME = re.compile(r"[0-9]+(?:_|$)")
 
 
 def _is_dataset(directory):
-    return any(
+    return read_study(directory) is not None or any(
         child.is_dir() and _STEP_SET_NAME.match(child.name)
         for child in directory.iterdir()
     )
@@ -144,7 +154,7 @@ def _save_sources(request, directories, *, modal, name=None):
     changed = sources != SETTINGS.sources
     if changed:
         config.save_managed_sources(sources)
-    for directory in directories:
+    for directory in analysis_directories(directories):
         request.app.state.cache_hurrier.add_dataset(str(directory))
     return _render(request, modal=modal, changed=changed)
 

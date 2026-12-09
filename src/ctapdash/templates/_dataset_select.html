@@ -16,7 +16,7 @@
                     <option
                         value="{{ some_source }}"
                         {% if some_source == source %}selected{% endif %}
-                    >{{ directory }}</option>
+                     title="{{ directory }}">{{ some_source }}</option>
                 {% endfor %}
             </select>
         </form>

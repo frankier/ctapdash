@@ -10,8 +10,7 @@
 <div id="setup" class="max-w-3xl mx-auto p-8">
     <h1 class="text-2xl small-caps tracking-wider mb-2">Data sources</h1>
     <p class="text-slate-600 mb-6">
-        Point the dashboard at one or more CTAP output directories (the folder
-        containing the numbered step set directories).
+        Choose a whole study directory containing ctap-job.json or an analysis directory containing numbered step sets.
     </p>
 
     {% if error %}
@@ -44,7 +43,7 @@
                 {% for name, directory in sources.items() %}
                     <tr class="border-t border-slate-300">
                         <td class="p-2 font-mono">{{ name }}</td>
-                        <td class="p-2 font-mono text-sm">{{ directory }}</td>
+                        <td class="p-2 font-mono text-sm">{{ directory }}{% if name in study_counts %}<br>{{ study_counts[name] }} instances{% endif %}</td>
                         <td class="p-2 text-right">
                             <form hx-post="{{ url_for('setup_remove') }}" hx-target="#setup" hx-swap="outerHTML">
                                 <input type="hidden" name="token" value="{{ token }}">

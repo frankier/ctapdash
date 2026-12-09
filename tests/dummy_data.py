@@ -167,3 +167,39 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
     print(write_dataset(parser.parse_args().directory))
+
+
+def write_branches(root):
+    import json
+
+    instances = []
+    calls = [{"id": "peek", "operation": "ctap:peek_data", "args": {}}]
+    for parent in ("fast", "slow"):
+        child = parent + "/blink"
+        for key in (parent, child):
+            instance = {
+                "id": key,
+                "pipeline": key.split("/")[-1],
+                "analysisRoot": key + "/tppd",
+            }
+            if key == child:
+                instance["source"] = {
+                    "kind": "checkpoint",
+                    "instanceId": parent,
+                    "stepSetId": "1_clean",
+                }
+            instances.append(instance)
+        logs = root / child / "tppd/logs/CTAP_peek_data"
+        logs.mkdir(parents=True)
+        (logs / "case.log").write_text(parent + " branch log")
+    design = {
+        "instances": instances,
+        "pipelines": [
+            {"id": key, "stepSets": [{"id": "1_clean", "calls": calls}]}
+            for key in ("fast", "slow", "blink")
+        ],
+        "recipe": {"source": "missing.xlsx", "arguments": []},
+    }
+    (root / "ctap-job.json").write_text(
+        json.dumps({"format": "ctap-job", "schemaVersion": 1, "design": design})
+    )

@@ -1,0 +1,16 @@
+<nav class="px-4 py-2 flex flex-wrap items-center gap-2" aria-label="Pipeline branch">
+    <a class="text-blue-800 underline" href="{{ url_for('dataset_overview') }}{{ study_qs }}">{{ source }}</a>
+    {% for key in ancestors %} › <a class="text-blue-800 underline" href="{{ url_for('dataset_overview') }}{{ study_qs }}&instance={{ key|urlencode }}">{{ study.instances[key].pipeline or key }}</a>{% endfor %}
+    › <span aria-current="page">{{ run.pipeline or instance }}</span>
+    <form action="{{ url_for('switch_instance') }}" method="get">
+        <input type="hidden" name="source" value="{{ source }}">
+        {% if participant %}<input type="hidden" name="participant" value="{{ participant }}">{% endif %}
+        <label for="branch-select">Branch</label>
+        <select id="branch-select" class="border rounded p-1" name="instance" onchange="this.form.requestSubmit()">
+            {% for key in study.instances %}<option value="{{ key }}" {% if key == instance %}selected{% endif %}>{{ key }}</option>{% endfor %}
+        </select>
+    </form>
+    {% if run.source.kind == 'checkpoint' %}
+        <a class="text-blue-800 underline" href="{{ url_for('dataset_overview') }}{{ study_qs }}&instance={{ run.source.instanceId|urlencode }}#step-{{ run.source.stepSetId|urlencode }}">Input checkpoint · {{ run.source.stepSetId }}</a>
+    {% elif run.source.kind == 'external' %}<span>External input</span>{% endif %}
+</nav>
