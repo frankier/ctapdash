@@ -1,0 +1,23 @@
+{% macro step_label(step) -%}
+    {{ step.id }} ({{ step.calls|length }} {{ "func" if step.calls|length == 1 else "funcs" }}, {{ "checkpointed" if step.save else "not checkpointed" }})
+{%- endmacro %}
+
+{% macro output_status(present) %}
+    {% set label = "Output directory present" if present else "Output directory missing" %}
+    <svg role="img" aria-label="{{ label }}" width="38" height="22" viewBox="0 0 38 22"
+         class="inline-block align-middle" fill="none" stroke-linecap="round" stroke-linejoin="round">
+        <title>{{ label }}</title>
+        <g stroke="currentColor" stroke-width="1.3">
+            <path d="M1 4h3l2 -2 2 4 2 -3 2 1h3l2 -2 2 4 2 -3 2 1h3"/>
+            <path d="M1 11h2l2 -2 2 3 2 -1 2 -3 2 6 2 -4 3 1 2 -2 2 3 2 -1h2"/>
+            <path d="M1 18h3l2 2 2 -5 2 4 2 -2 2 1h3l2 -2 2 4 2 -3 2 1h1"/>
+        </g>
+        {% if present %}
+            <circle cx="30" cy="14" r="7" fill="#dcfce7"/>
+            <path d="m26.5 14 2.4 2.5 4.7 -5" stroke="#15803d" stroke-width="2"/>
+        {% else %}
+            <circle cx="30" cy="14" r="7" fill="#fee2e2"/>
+            <path d="m27.5 11.5 5 5m0 -5 -5 5" stroke="#b91c1c" stroke-width="2"/>
+        {% endif %}
+    </svg>
+{% endmacro %}

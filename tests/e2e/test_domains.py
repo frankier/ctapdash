@@ -454,14 +454,14 @@ def test_event_gutter_inspection_filters_and_epoch_selection(page, dashboard_url
     click_at(gap)
     chooser = page.get_by_text("Choose an event", exact=True)
     expect(chooser).to_be_visible()
-    choice = page.locator(".slick-row").filter(has_text="A · 2").first
+    choice = page.locator(".slick-row").filter(has_text="A (2)").first
     choice.hover()
     expect(guide).to_have_css("background-image", shading)
     chooser.hover()
     expect(guide).to_be_hidden()
     choice.click()
     expect(
-        page.get_by_role("heading", name="Step A · 2 · Event 1", exact=True)
+        page.get_by_role("heading", name="Step A (2), Event 1", exact=True)
     ).to_be_visible()
     expect(page.get_by_text("eventlatency", exact=True)).to_be_hidden()
     highlight = page.get_by_label("highlight event on EEG trace", exact=True)
@@ -476,9 +476,9 @@ def test_event_gutter_inspection_filters_and_epoch_selection(page, dashboard_url
     page.get_by_role("button", name="Close", exact=True).click()
 
     click_at("m.marks.at(-1)")
-    page.locator(".slick-row").filter(has_text="B · 2").first.click()
+    page.locator(".slick-row").filter(has_text="B (2)").first.click()
     expect(
-        page.get_by_role("heading", name="Step B · 2 · Event 3", exact=True)
+        page.get_by_role("heading", name="Step B (2), Event 3", exact=True)
     ).to_be_visible()
     highlight.hover()
     expect(highlight).not_to_be_checked()
@@ -540,7 +540,7 @@ def test_event_gutter_inspection_filters_and_epoch_selection(page, dashboard_url
         f"() => ({gutter}).epoch.length === 2 && ({gutter}).marks.length === 1"
     )
     expect(
-        page.get_by_role("heading", name="Step A · 2 · Epoch 1", exact=True)
+        page.get_by_role("heading", name="Step A (2), Epoch 1", exact=True)
     ).to_be_visible()
     expect(page.get_by_text("eventlatency", exact=True)).to_be_visible()
     page.get_by_role("button", name="Close", exact=True).click()
@@ -548,7 +548,7 @@ def test_event_gutter_inspection_filters_and_epoch_selection(page, dashboard_url
     expect(page.get_by_text("eventlatency", exact=True)).to_be_visible()
     click_at("m.marks[0]")
     expect(
-        page.get_by_role("heading", name="Step A · 2 · Event 1", exact=True)
+        page.get_by_role("heading", name="Step A (2), Event 1", exact=True)
     ).to_be_visible()
     expect(page.get_by_text("eventlatency", exact=True)).to_be_hidden()
     expect(highlight).not_to_be_checked()

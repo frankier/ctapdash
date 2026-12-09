@@ -228,7 +228,7 @@ export class EventGutterView extends RendererView {
         this.hovered = span ? [span[0], span[1]] : extent(nearest)
         this.updateGuide()
         this.surface.title = marks
-            .map((m) => `${"ABC"[m[2]]} · ${this.model.types[m[4]]}`)
+            .map((m) => `${"ABC"[m[2]]} (${this.model.types[m[4]]})`)
             .join("\n")
         if (click) this.model.picked = marks.map((m) => [m[2], m[3], ...extent(m)])
     }

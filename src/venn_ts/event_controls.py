@@ -118,7 +118,7 @@ class EventInspector:
             data = sources[side].recording.event_metadata
             if 0 <= index < len(data.rows):
                 self.matches.append(
-                    (f"{'ABC'[side]} · {steps[side]}", index, data, [start, end])
+                    (f"{'ABC'[side]} ({steps[side]})", index, data, [start, end])
                 )
         if self.matches:
             self.panel.visible = True
@@ -166,7 +166,7 @@ class EventInspector:
         self.highlight_detail(bounds)
         record = data.rows[index]
         html = fields(
-            f"Step {step} · Event {index + 1}",
+            f"Step {step}, Event {index + 1}",
             {k: v for k, v in record.items() if k != "epoch"},
         )
         ref = reference(record.get("urevent"), len(data.originals))
@@ -183,7 +183,7 @@ class EventInspector:
         record = epochs[epoch] if epoch < len(epochs) else {}
         segment = source.segments[epoch]
         html = fields(
-            f"Step {step} · Epoch {epoch + 1}",
+            f"Step {step}, Epoch {epoch + 1}",
             {
                 "Source segment start (s)": segment.time_start,
                 "Samples": segment.sample_count,
@@ -325,7 +325,7 @@ class EventControls:
             if source.is_epoched and 0 <= epoch < len(source.segments):
                 self.gutter.epoch = pick
                 self.inspector.open_epoch(
-                    f"{'ABC'[side]} · {self.steps[side]}", source, epoch
+                    f"{'ABC'[side]} ({self.steps[side]})", source, epoch
                 )
                 if enabled(self.only_epoch):
                     self.refresh()

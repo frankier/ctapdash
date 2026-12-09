@@ -313,7 +313,7 @@ def test_venndiff_deepest_zoom_stays_on_screen(page, dashboard_url):
             "CTAP_blink2event",
             "set3_fun1-blinkERP",
             "3_fine_clean",
-            "Step 1 · blinkERP",
+            "Step 1 (blinkERP)",
             1,
         ),
     ],
@@ -562,8 +562,13 @@ def test_venndiff_failed_overview(page, dashboard_url):
 @pytest.mark.parametrize("dashboard_url", ["branches"], indirect=True)
 def test_study_navigation_and_bookmarked_branch(page, dashboard_url):
     visit(page, dashboard_url, "/overview?source=dummy")
-    expect(page.get_by_text("3 pipelines · 4 instances")).to_be_visible()
-    expect(page.get_by_role("heading", name="Pipeline graph")).to_be_visible()
+    expect(page.get_by_text("3 pipelines, 4 instances")).to_be_visible()
+    expect(page.get_by_role("heading", name="Pipeline tree")).to_be_visible()
+    expect(page.get_by_role("img", name="Output directory present")).to_have_count(2)
+    expect(page.get_by_role("img", name="Output directory missing")).to_have_count(2)
+    expect(
+        page.get_by_text("1_clean (1 func, checkpointed)", exact=True)
+    ).to_have_count(4)
     page.get_by_role("link", name="case", exact=True).click()
     labels = ["fast/blink/1_clean", "slow/blink/1_clean"]
     for label, samples in zip(labels, ["512", "640"], strict=True):
