@@ -5,7 +5,7 @@
         <div class="text-nowrap mx-4">
             Log file:
             <form method="get" action="{{ url_for('participant_log') }}" class="inline-block">
-                <input type="hidden" name="source" value="{{ source }}">
+                {% include "_source_fields.html" %}
                 <input type="hidden" name="participant" value="{{ participant }}">
                 <select
                     name="log"

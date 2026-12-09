@@ -181,3 +181,29 @@ def test_unbound_design_labels_selected_branch_steps(tmp_path):
     assert qc_step_options(root, "CTAP_detect_bad_comps", ["set5_fun2-blink"]) == {
         "blink": [("set5_fun2-blink", "Step 2 · blink")]
     }
+
+
+def test_study_validates_roots_and_deduplicates_warming(tmp_path):
+    import json
+    from ctapdash.io.manifest import analysis_directories, read_study
+    from ctapdash.setup_ui import _find_datasets
+
+    root = tmp_path / "study"
+    child = root / "branch"
+    child.mkdir(parents=True)
+    instance = {"analysisRoot": "branch", "stepSets": []}
+    doc = {
+        "format": "ctap-job",
+        "schemaVersion": 1,
+        "plan": {"cases": [], "instances": [instance]},
+    }
+    manifest = root / "ctap-job.json"
+    manifest.write_text(json.dumps(doc))
+    assert _find_datasets(root) == ([root], False)
+    assert analysis_directories([root, child]) == [child]
+
+    instance["analysisRoot"] = "../outside"
+    manifest.write_text(json.dumps(doc))
+    with pytest.raises(ValueError, match="Invalid analysis directory"):
+        read_study(root)
+    assert analysis_directories([root]) == []

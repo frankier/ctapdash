@@ -2,6 +2,7 @@ import argparse
 import sys
 from pathlib import Path
 
+from ctapdash.io.manifest import analysis_directories
 from ctapdash import config
 from ctapdash.config import SETTINGS
 from ctapdash.io.eeglab import read_eeglab, cached_path
@@ -25,8 +26,7 @@ def main(argv=None):
     elif not config.load_from_env():
         parser.error(f"no configuration: pass --config or set ${config.ENV_VAR}")
 
-    for source in SETTINGS.sources.values():
-        source_path = Path(source)
+    for source_path in analysis_directories(SETTINGS.sources.values()):
         for subdir in source_path.iterdir():
             if not subdir.name[0].isnumeric():
                 continue

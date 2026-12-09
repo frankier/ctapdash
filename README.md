@@ -143,12 +143,15 @@ No reference participant files are required or copied. The generated `TAPPED`
 directory mirrors the numbered step sets, logs, and quality-control
 layout of CTAP output.
 
-Place a ctapinputs v1 design or resolved job at `TAPPED/ctap-job.json` to show
-configured calls under Dataset Overview and label quality-control output. For
-example, `ctapinputs design runctap_study.m -o TAPPED/ctap-job.json` exports a
-design without the original recordings. Each configured dashboard source points
-to an instance's analysis directory. The relative analysis path selects the
-matching pipeline, including after moving the TAPPED tree. The participant
-selector uses observed recordings for a data-free design and also includes
-explicitly listed cases with zero observed checkpoints when available. Existing runs
-without a matching manifest continue to use directory and log discovery.
+To browse a branched study, place its ctapinputs v1 design or resolved job at
+`TAPPED/ctap-job.json` and configure `TAPPED/` as a single source. The study
+overview groups instances by their input checkpoints. Open a branch to browse
+its configured steps, recordings, logs, statistics, and QC plots. The Branch
+selector keeps the selected participant when present in the destination.
+Participant and QC URLs can be bookmarked.
+
+For example, `ctapinputs design runctap_study.m -o TAPPED/ctap-job.json` exports
+a design without the original recordings. Planned branches with missing output
+directories still show their configured calls. You can also configure an
+individual analysis directory directly. Runs without a manifest use directory
+and log discovery.

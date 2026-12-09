@@ -18,6 +18,10 @@ from tests.dummy_data import write_dataset, write_eeglab
 def dashboard_url(tmp_path_factory, request):
     directory = tmp_path_factory.mktemp("dashboard")
     config = write_dataset(directory)
+    if getattr(request, "param", None) == "branches":
+        from tests.dummy_data import write_branches
+
+        write_branches(directory / "TAPPED")
     if getattr(request, "param", None) == "damaged":
         root = directory / "TAPPED"
         for step in ("1_load", "2_rough_clean"):

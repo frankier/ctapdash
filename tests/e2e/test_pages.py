@@ -557,3 +557,29 @@ def test_venndiff_failed_overview(page, dashboard_url):
         page.get_by_text("No usable step sets are available for this participant.")
     ).to_be_visible(timeout=30000)
     expect(page.get_by_text("Preparing EEG overview...", exact=True)).to_be_hidden()
+
+
+@pytest.mark.parametrize("dashboard_url", ["branches"], indirect=True)
+def test_study_navigation_and_bookmarked_branch(page, dashboard_url):
+    visit(page, dashboard_url, "/overview?source=dummy")
+    expect(page.get_by_text("3 pipelines · 4 instances")).to_be_visible()
+    branches = page.get_by_role("link", name="blink", exact=True)
+    expect(branches).to_have_count(2)
+    branches.first.click()
+    nav = page.get_by_role("navigation", name="Pipeline branch")
+    expect(nav.get_by_role("link", name="fast", exact=True)).to_be_visible()
+    page.get_by_role("link", name="Participant", exact=True).click()
+    page.locator("#participant-select").select_option("case")
+    nav.get_by_label("Branch", exact=True).select_option("slow/blink")
+    expect(nav.get_by_role("link", name="slow", exact=True)).to_be_visible()
+    expect(page.locator("#participant-select")).to_have_value("case")
+    page.goto(
+        dashboard_url
+        + "/participant/log?source=dummy&instance=slow%2Fblink&participant=case&log=logs%2FCTAP_peek_data%2Fcase.log"
+    )
+    expect(page.get_by_text("slow branch log")).to_be_visible()
+    nav.get_by_label("Branch", exact=True).select_option("fast")
+    expect(page.get_by_text("Output directory missing.")).to_be_visible()
+    expect(
+        page.get_by_text("No participant entry for case in this branch.")
+    ).to_be_visible()

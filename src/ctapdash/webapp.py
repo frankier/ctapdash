@@ -1,6 +1,9 @@
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 import csv
+from urllib.parse import urlencode
+from starlette.responses import RedirectResponse
+from ctapdash.io.manifest import analysis_directories, read_study
 from importlib.resources import files
 import importlib.util
 from io import StringIO
@@ -61,15 +64,39 @@ def sources_context(request):
     }
     source = request.query_params.get("source", "")
     ctx["source"] = source
-    if source:
-        ctx.update(ObservationData.from_request(request).get_all_step_sets())
-    participant = request.query_params.get("participant")
-    if participant is not None:
-        ctx["participant"] = participant
-    if source:
-        ctx["source_qs"] = f"?source={source}"
-    if source and participant:
-        ctx["source_participant_qs"] = f"?source={source}&participant={participant}"
+    if not source:
+        return ctx
+    if source not in SETTINGS.sources:
+        raise HTTPException(400, "Unknown source")
+    instance = request.query_params.get("instance")
+    query = {"source": source}
+    ctx["study_qs"] = "?" + urlencode(query)
+    try:
+        study = read_study(SETTINGS.sources[source])
+    except (ValueError, OSError) as exc:
+        ctx["manifest_error"] = str(exc)
+        return ctx
+    ctx["study"] = study
+    if instance is not None:
+        if not study or instance not in study.instances:
+            raise HTTPException(400, "Unknown pipeline instance")
+        query["instance"] = instance
+        ctx.update(
+            instance=instance,
+            run=study.instances[instance],
+            ancestors=study.ancestors(instance),
+        )
+    ctx["source_qs"] = "?" + urlencode(query)
+    if study and instance is None:
+        return ctx
+    dataset = ObservationData.from_request(request)
+    ctx.update(dataset.get_all_step_sets())
+    ctx["output_missing"] = not dataset.source_path.is_dir()
+    if dataset.participant is not None:
+        ctx["participant"] = dataset.participant
+        ctx["source_participant_qs"] = "?" + urlencode(
+            {**query, "participant": dataset.participant}
+        )
     return ctx
 
 
@@ -207,6 +234,14 @@ def participant_context(request, default_participant=None):
 
 @query_params()
 async def dataset_overview(request):
+    source = request.query_params.get("source")
+    if source in SETTINGS.sources and "instance" not in request.query_params:
+        try:
+            study = read_study(SETTINGS.sources[source])
+        except ValueError, OSError:
+            return templates.TemplateResponse(request, "study_overview.html")
+        if study is not None:
+            return templates.TemplateResponse(request, "study_overview.html")
     context = participant_context(request)
     context["view"] = "dataset-overview"
     dataset = ObservationData.from_request(request)
@@ -232,6 +267,27 @@ async def dataset_overview(request):
         request,
         "dataset_overview.html",
         context=context,
+    )
+
+
+@query_params()
+async def switch_instance(request):
+    if "instance" not in request.query_params:
+        raise HTTPException(400, "Choose a pipeline instance")
+    dataset = ObservationData.from_request(request)
+    query = {"source": dataset.source, "instance": request.query_params["instance"]}
+    target = "dataset_overview"
+    if dataset.participant:
+        if any(
+            case == dataset.participant
+            for case, _ in dataset.get_all_step_sets()["participants"]
+        ):
+            target = "participant_overview"
+            query["participant"] = dataset.participant
+        else:
+            query["missing_case"] = dataset.participant
+    return RedirectResponse(
+        request.url_for(target).include_query_params(**query), status_code=303
     )
 
 
@@ -330,6 +386,11 @@ async def venn_time_series(request):
         relative_urls=True,
         arguments={
             "source": context["source"],
+            **(
+                {"instance": request.query_params["instance"]}
+                if "instance" in request.query_params
+                else {}
+            ),
             "participant": context["participant"],
         },
     )
@@ -651,7 +712,7 @@ def create_app(debug=False, session=None):
     @asynccontextmanager
     async def lifespan(app: Starlette) -> AsyncGenerator[None, None]:
         async with CacheWarmer() as hurrier:
-            for path in SETTINGS.sources.values():
+            for path in analysis_directories(SETTINGS.sources.values()):
                 hurrier.add_dataset(path)
             app.state.cache_hurrier = hurrier
             # Mounted Starlette applications don't receive lifespan events. Start and
@@ -669,6 +730,7 @@ def create_app(debug=False, session=None):
             WebSocketRoute("/cache-status", cache_status, name="cache_status"),
             Mount("/static", app=StaticFiles(directory=STATIC_DIR), name="static"),
             Route("/overview", dataset_overview, name="dataset_overview"),
+            Route("/instance", switch_instance, name="switch_instance"),
             Route("/participant", participant_select, name="participant_select"),
             Route(
                 "/participant/overview",

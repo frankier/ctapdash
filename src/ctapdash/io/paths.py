@@ -2,7 +2,7 @@ from natsort import natsorted
 
 from ctapinputs.operations import operation_for_function
 
-from ctapdash.io.manifest import planned_steps
+from ctapdash.io.manifest import planned_steps, read_study
 
 from dataclasses import dataclass
 from pathlib import Path
@@ -167,7 +167,7 @@ def qc_step_options(root, function, steps):
 
 def get_step_sets_for_participant(root_path, participant):
     step_sets = []
-    for subdir in root_path.iterdir():
+    for subdir in root_path.iterdir() if root_path.is_dir() else ():
         if not subdir.name[0].isnumeric():
             continue
         path = subdir / (participant + ".set")
@@ -185,7 +185,7 @@ def collect_step_sets(root_path):
     step_sets = []
     files = Counter()
 
-    for subdir in root_path.iterdir():
+    for subdir in root_path.iterdir() if root_path.is_dir() else ():
         if subdir.name[0].isnumeric():
             step_set_number = int(subdir.name.split("_", 1)[0])
             step_sets.append((step_set_number, subdir))
@@ -196,6 +196,15 @@ def collect_step_sets(root_path):
 
     step_sets.sort()
     planned, cases = planned_steps(root_path)
+    if planned:
+        qc = root_path / "quality_control"
+        for directory in qc.glob("*/set*/*"):
+            if directory.is_dir() and any(
+                p.suffix.lower() in QC_IMAGE_SUFFIXES for p in directory.iterdir()
+            ):
+                files.setdefault(directory.name, 0)
+        for log in (root_path / "logs").glob("CTAP_*/*.log"):
+            files.setdefault(log.stem, 0)
     for case in cases:
         files.setdefault(case, 0)
     files = [(-count, filename) for filename, count in files.items()]
@@ -211,6 +220,7 @@ def collect_step_sets(root_path):
 class RequestQuery(BaseModel):
     """The source/participant pair every page is keyed on."""
 
+    instance: str | None = None
     source: str | None = None
     participant: FileStem | None = None
 
@@ -225,13 +235,23 @@ class ObservationData:
         return ObservationData(self.source_path, participant, self.source)
 
     @classmethod
-    def from_source(cls, source, participant=None):
+    def from_source(cls, source, participant=None, instance=None):
         from ctapdash.config import SETTINGS
         from pathlib import Path
 
         if source not in SETTINGS.sources:
             raise ParamError(f"Unknown source: {source}")
         source_path = Path(SETTINGS.sources[source])
+        try:
+            study = read_study(source_path)
+            if study is not None or instance is not None:
+                if study is None or instance not in study.instances:
+                    raise ParamError(
+                        "Choose a pipeline instance from the study overview."
+                    )
+                source_path = study.directory(study.instances[instance])
+        except (OSError, ValueError) as exc:
+            raise ParamError(str(exc)) from exc
         return cls(source_path, participant, source)
 
     @classmethod
@@ -242,7 +262,7 @@ class ObservationData:
         participant = query.participant
         if participant is None:
             participant = default_participant
-        return cls.from_source(query.source, participant)
+        return cls.from_source(query.source, participant, query.instance)
 
     @classmethod
     def from_bokeh_doc(cls, doc):
@@ -255,7 +275,7 @@ class ObservationData:
 
         source = get_arg("source")
         participant = get_arg("participant")
-        return cls.from_source(source, participant)
+        return cls.from_source(source, participant, get_arg("instance"))
 
     def require_participant(self):
         if self.participant is None:

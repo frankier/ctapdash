@@ -6,7 +6,7 @@
           method="get"
           action="{{ url_for('participant_step_sets') }}"
           class="p-2 bg-slate-100 flex items-center flex-wrap w-full">
-        <input type="hidden" name="source" value="{{ source }}">
+        {% include "_source_fields.html" %}
         <input type="hidden" name="participant" value="{{ participant }}">
         <div class="text-nowrap mx-4">
             <label for="step-select">Step set:</label>
