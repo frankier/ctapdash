@@ -1,6 +1,15 @@
 {% extends "participant_base.html" %}
 
 {% block participant_view_content %}
+    {% if study and instance %}
+    <form method="get" class="px-4 py-2">
+        <input type="hidden" name="source" value="{{ source }}"><input type="hidden" name="participant" value="{{ participant }}">
+        <label for="qc-branch">Pipeline branch</label>
+        <select id="qc-branch" name="instance" onchange="this.form.requestSubmit()">
+            {% for key in study.instances %}<option value="{{ key }}" {% if key == instance %}selected{% endif %}>{{ key }}</option>{% endfor %}
+        </select>
+    </form>
+    {% endif %}
     <div class="p-2 bg-slate-100 flex flex-wrap w-full">
         <div class="text-nowrap mx-4">
             <label for="peek-select">Function:</label>

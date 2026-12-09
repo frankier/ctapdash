@@ -2,7 +2,7 @@
     <div class="text-nowrap mx-4" id="participant-select-container">
         Participant:
         <form method="get" action="{{ target }}" class="inline-block">
-            {% include "_source_fields.html" %}
+            <input type="hidden" name="source" value="{{ source }}">
             <select
                 name="participant"
                 id="participant-select"

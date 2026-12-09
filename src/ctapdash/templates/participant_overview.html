@@ -12,7 +12,7 @@
             <table class="border-collapse text-sm">
                 <thead class="bg-slate-200">
                     <tr>
-                        <th scope="col" rowspan="2" class="border border-slate-300 px-3 py-2 text-left">Step set</th>
+                        <th scope="col" rowspan="2" class="border border-slate-300 px-3 py-2 text-left">{{ "Pipeline branch / step set" if study and not instance else "Step set" }}</th>
                         <th scope="col" rowspan="2" class="border border-slate-300 px-3 py-2 text-left">Directory</th>
                         <th scope="colgroup" colspan="3" class="border border-slate-300 px-3 py-2 text-center">Duration (s)</th>
                         <th scope="col" rowspan="2" class="border border-slate-300 px-3 py-2 text-right">Epochs</th>
@@ -32,11 +32,11 @@
                             <th scope="row" class="border border-slate-300 px-3 py-2 text-left font-normal">
                                 <a
                                     class="text-blue-800 hover:underline"
-                                    href="{{ url_for('participant_step_sets') }}{{ source_participant_qs }}&step_set={{ step_set.number }}">
+                                    href="{{ url_for('participant_step_sets') }}{{ source_participant_qs }}&step_set={{ step_set.number|urlencode }}">
                                     {{ step_set.number }}
                                 </a>
                             </th>
-                            <td class="border border-slate-300 px-3 py-2">{{ step_set.directory }}</td>
+                            <td class="border border-slate-300 px-3 py-2">{{ step_set.directory.split("/")[-1] }}</td>
                             {% if step_set.error %}
                                 <td colspan="7" class="border border-slate-300 px-3 py-2 text-amber-800">{{ step_set.error }}</td>
                             {% else %}
@@ -127,12 +127,12 @@
         </section>
         <h3 class="text-xl my-2 mt-4">Quality control</h3>
         <ul>
-            {% for img_file in qc %}
+            {% for branch, img_file in qc %}
                 <li>
                     <a
                         class="text-blue-800 hover:underline"
-                        href="{{ url_for('participant_quality_control') }}{{ source_participant_qs }}">
-                        {{ img_file }}
+                        href="{{ url_for('participant_quality_control') }}{{ source_participant_qs }}{% if branch %}&instance={{ branch|urlencode }}{% endif %}">
+                        {% if branch %}{{ branch }} / {% endif %}{{ img_file }}
                     </a>
                 </li>
             {% endfor %}

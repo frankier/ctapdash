@@ -244,7 +244,9 @@ class ObservationData:
         source_path = Path(SETTINGS.sources[source])
         try:
             study = read_study(source_path)
-            if study is not None or instance is not None:
+            if study and instance is None:
+                return StudyObservation(study, participant, source)
+            if instance is not None:
                 if study is None or instance not in study.instances:
                     raise ParamError(
                         "Choose a pipeline instance from the study overview."
@@ -324,6 +326,65 @@ class ObservationData:
 
     def get_all_step_sets(self):
         return collect_step_sets(self.source_path)
+
+
+class StudyObservation(ObservationData):
+    """Participant recordings across the instances in one CTAP study."""
+
+    def __init__(self, study, participant, source):
+        super().__init__(study.root, participant, source)
+        self.study = study
+        self.branches = {
+            key: ObservationData(study.directory(run), participant, source)
+            for key, run in study.instances.items()
+        }
+
+    def with_participant(self, participant):
+        return StudyObservation(self.study, participant, self.source)
+
+    def get_all_step_sets(self):
+        from collections import Counter
+
+        counts = Counter()
+        steps = []
+        for key, branch in self.branches.items():
+            info = branch.get_all_step_sets()
+            counts.update(dict(info["participants"]))
+            steps.extend((f"{key}/{path.name}", path) for _, path in info["step_sets"])
+        return {
+            "participants": sorted(counts.items()),
+            "step_sets": steps,
+            "planned_steps": [],
+        }
+
+    def get_step_sets(self, *, usable=False):
+        return [
+            (f"{key}/{path.name}", path)
+            for key, branch in self.branches.items()
+            for _, path in branch.get_step_sets(usable=usable)
+        ]
+
+    def get_recording(self, step_set):
+        from ctapdash.io.recording import RecordingData
+
+        key, _, name = str(step_set).rpartition("/")
+        branch = self.branches.get(key)
+        if branch is not None:
+            for _, directory in branch.get_step_sets():
+                if directory.name == name:
+                    return RecordingData(
+                        DatasetPaths(branch.source_path).recording(
+                            directory / (self.participant + ".set")
+                        )
+                    )
+        raise ValueError(f"Unknown study recording: {step_set}")
+
+    def get_logs(self):
+        return [
+            str((branch.source_path / log).relative_to(self.source_path))
+            for branch in self.branches.values()
+            for log in branch.get_logs()
+        ]
 
 
 @dataclass(frozen=True)

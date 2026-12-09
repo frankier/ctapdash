@@ -9,7 +9,7 @@ import importlib.util
 from io import StringIO
 from pathlib import Path
 from ctapdash.io.cache import CacheWarmer, CacheJobError, REGISTERED
-from ctapdash.io.paths import ObservationData, DatasetPaths
+from ctapdash.io.paths import ObservationData, DatasetPaths, StudyObservation
 from ctapdash.io.recording import RecordingData
 
 from mne import BaseEpochs
@@ -28,12 +28,11 @@ from starlette.staticfiles import StaticFiles
 from starlette.templating import Jinja2Templates
 from ctapdash.config import SETTINGS
 from ctapdash.io.eeglab import read_eeglab
-from ctapdash.io.stats_cache import DATASET_STATS
+from ctapdash.io.stats_cache import participant_stats
 from ctapdash.middleware import GlobalRequestMiddleware
 from mplbed import mplbed_starlette, safe_html
 from pydantic import BaseModel
 from workingtitle.pydanticstarlette import (
-    int_or,
     json_list_of,
     query_params,
     require_found,
@@ -81,19 +80,22 @@ def sources_context(request):
         if not study or instance not in study.instances:
             raise HTTPException(400, "Unknown pipeline instance")
         query["instance"] = instance
-        ctx.update(
-            instance=instance,
-            run=study.instances[instance],
-            ancestors=study.ancestors(instance),
-        )
+        ctx["instance"] = instance
     ctx["source_qs"] = "?" + urlencode(query)
-    if study and instance is None:
-        return ctx
     dataset = ObservationData.from_request(request)
     ctx.update(dataset.get_all_step_sets())
+    if study and instance is not None:
+        ctx["participants"] = StudyObservation(study, None, source).get_all_step_sets()[
+            "participants"
+        ]
+    if isinstance(dataset, StudyObservation) and dataset.participant is not None:
+        ctx["step_sets"] = dataset.get_step_sets()
     ctx["output_missing"] = not dataset.source_path.is_dir()
     if dataset.participant is not None:
         ctx["participant"] = dataset.participant
+        ctx["participant_qs"] = "?" + urlencode(
+            {"source": source, "participant": dataset.participant}
+        )
         ctx["source_participant_qs"] = "?" + urlencode(
             {**query, "participant": dataset.participant}
         )
@@ -119,14 +121,14 @@ class QualityControlParams(BaseModel):
 class StepSetsFragmentParams(BaseModel):
     """Select the step set for the Classic EEG viewer."""
 
-    step_set: int_or("") = ""
+    step_set: str = ""
     yaxis: str = "overdraw"
 
 
 class StatisticsParams(BaseModel):
     """Select a step set or all step sets, with an optional channel filter."""
 
-    step_set: int_or("all") = "all"
+    step_set: str = "all"
     channels: json_list_of(str, message="must be a JSON list of names") | None = None
 
 
@@ -168,21 +170,23 @@ def _eeg_counts(instance):
     raise TypeError(f"Expected MNE Raw or Epochs, got {type(instance).__name__}")
 
 
-def _recording_problems(root_path, step_sets, participant):
-    warmer = REGISTERED.get(str(root_path))
-    if warmer is None:
-        return {}
+def _recording_problems(step_sets, participant):
     return {
         number: str(error)
         for number, directory in step_sets
-        if (error := warmer.problem((root_path, directory / (participant + ".set"))))
+        if (warmer := REGISTERED.get(str(directory.parent))) is not None
+        if (
+            error := warmer.problem(
+                (directory.parent, directory / (participant + ".set"))
+            )
+        )
         is not None
     }
 
 
 def _participant_step_set_rows(root_path, step_sets, participant):
     rows = []
-    problems = _recording_problems(root_path, step_sets, participant)
+    problems = _recording_problems(step_sets, participant)
     for step_set_number, step_set_path in step_sets:
         row = {
             "number": step_set_number,
@@ -194,7 +198,7 @@ def _participant_step_set_rows(root_path, step_sets, participant):
             path = step_set_path / (participant + ".set")
             try:
                 instance = RecordingData(
-                    DatasetPaths(root_path).recording(path)
+                    DatasetPaths(step_set_path.parent).recording(path)
                 ).read_metadata()
                 row.update(_eeg_counts(instance))
             except CacheJobError as error:
@@ -235,7 +239,11 @@ def participant_context(request, default_participant=None):
 @query_params()
 async def dataset_overview(request):
     source = request.query_params.get("source")
-    if source in SETTINGS.sources and "instance" not in request.query_params:
+    if source in SETTINGS.sources:
+        if "instance" in request.query_params:
+            return RedirectResponse(
+                request.url.remove_query_params("instance"), status_code=303
+            )
         try:
             study = read_study(SETTINGS.sources[source])
         except ValueError, OSError:
@@ -271,27 +279,6 @@ async def dataset_overview(request):
 
 
 @query_params()
-async def switch_instance(request):
-    if "instance" not in request.query_params:
-        raise HTTPException(400, "Choose a pipeline instance")
-    dataset = ObservationData.from_request(request)
-    query = {"source": dataset.source, "instance": request.query_params["instance"]}
-    target = "dataset_overview"
-    if dataset.participant:
-        if any(
-            case == dataset.participant
-            for case, _ in dataset.get_all_step_sets()["participants"]
-        ):
-            target = "participant_overview"
-            query["participant"] = dataset.participant
-        else:
-            query["missing_case"] = dataset.participant
-    return RedirectResponse(
-        request.url_for(target).include_query_params(**query), status_code=303
-    )
-
-
-@query_params()
 async def participant_select(request):
     context = participant_context(request)
     context["view"] = "participant-select"
@@ -310,7 +297,7 @@ async def participant_step_sets_fragment(request, params):
     context = {**context, "yaxis": yaxis, "yaxis_options": []}
     participant = context["participant"]
     step_sets = context["step_sets"]
-    step_set = params.step_set
+    step_set = int(params.step_set) if params.step_set.isdecimal() else params.step_set
     if step_set != "":
         step_sets_by_number = dict(step_sets)
         dataset = ObservationData.from_request(request)
@@ -328,10 +315,8 @@ async def participant_step_sets_fragment(request, params):
             return templates.TemplateResponse(
                 request, "participant_step_sets.html", context=context
             )
-        context["has_prev"] = (step_set - 1) in step_sets_by_number
         await _wait_metadata(request, dataset, [(step_set, step_set_dir)])
         problems = _recording_problems(
-            dataset.source_path,
             [(step_set, step_set_dir)],
             participant,
         )
@@ -377,7 +362,7 @@ async def venn_time_series(request):
     context = participant_context(request)
     dataset = ObservationData.from_request(request)
     context["recording_problems"] = _recording_problems(
-        dataset.source_path, context["step_sets"], dataset.participant
+        context["step_sets"], dataset.participant
     )
     context["view"] = "venn_time_series"
     context["venn_time_series"] = bokeh_document(
@@ -451,6 +436,15 @@ async def participant_quality_control_fragment(request, params):
     from ctapdash.io.paths import qc_step_options, qc_to_tree
 
     dataset = ObservationData.from_request(request)
+    if isinstance(dataset, StudyObservation):
+        keys = [key for key, branch in dataset.branches.items() if branch.get_qc()]
+        if not keys:
+            return templates.TemplateResponse(
+                request, "participant_quality_control.html", context={"view": "peeks"}
+            )
+        return RedirectResponse(
+            request.url.include_query_params(instance=keys[0]), status_code=303
+        )
     tree = qc_to_tree(dataset.get_qc())
     function = params.function
     steps = tree.get(function, {})
@@ -503,7 +497,7 @@ async def _wait_metadata(request, dataset, step_sets):
         try:
             await request.app.state.cache_hurrier.hurry(
                 "metadata",
-                (dataset.source_path, directory / (dataset.participant + ".set")),
+                (directory.parent, directory / (dataset.participant + ".set")),
             )
         except CacheJobError:
             # The overview keeps the failed recording and displays its problem.
@@ -538,7 +532,14 @@ async def cache_status(websocket):
 async def participant_overview_fragment(request):
     dataset = ObservationData.from_request(request)
     logs = dataset.get_logs()
-    qc = dataset.get_qc()
+    if isinstance(dataset, StudyObservation):
+        qc = [
+            (key, path)
+            for key, branch in dataset.branches.items()
+            for path in branch.get_qc()
+        ]
+    else:
+        qc = [(None, path) for path in dataset.get_qc()]
     step_sets = dataset.get_step_sets()
     await _wait_metadata(request, dataset, step_sets)
     from ctapdash.channels import participant_channel_metadata
@@ -570,17 +571,16 @@ async def participant_statistics_fragment(request, params):
     selected_step_sets = step_sets
     if params.step_set != "all":
         step_sets_by_number = dict(step_sets)
-        if params.step_set in step_sets_by_number:
-            selected_step_sets = [
-                (params.step_set, step_sets_by_number[params.step_set])
-            ]
-        elif params.step_set in dict(dataset.get_all_step_sets()["step_sets"]):
+        key = int(params.step_set) if params.step_set.isdecimal() else params.step_set
+        if key in step_sets_by_number:
+            selected_step_sets = [(key, step_sets_by_number[key])]
+        elif key in dict(dataset.get_all_step_sets()["step_sets"]):
             selected_step_sets = []
         else:
             raise HTTPException(status_code=404, detail="Step set not found")
     descriptive_heatmap = None
     if selected_step_sets:
-        stats = await DATASET_STATS.get(dataset.source_path)
+        stats = await participant_stats(dataset)
         if stats.sizes["recording"]:
             descriptive_heatmap = await run_in_threadpool(
                 participant_descriptive_heatmap,
@@ -596,7 +596,7 @@ async def participant_statistics_fragment(request, params):
             "descriptive_heatmap": descriptive_heatmap,
             "show_step_set": params.step_set == "all",
             "recording_problems": _recording_problems(
-                dataset.source_path, selected_step_sets, dataset.participant
+                selected_step_sets, dataset.participant
             ),
         },
     )
@@ -730,7 +730,6 @@ def create_app(debug=False, session=None):
             WebSocketRoute("/cache-status", cache_status, name="cache_status"),
             Mount("/static", app=StaticFiles(directory=STATIC_DIR), name="static"),
             Route("/overview", dataset_overview, name="dataset_overview"),
-            Route("/instance", switch_instance, name="switch_instance"),
             Route("/participant", participant_select, name="participant_select"),
             Route(
                 "/participant/overview",

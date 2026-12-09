@@ -563,23 +563,37 @@ def test_venndiff_failed_overview(page, dashboard_url):
 def test_study_navigation_and_bookmarked_branch(page, dashboard_url):
     visit(page, dashboard_url, "/overview?source=dummy")
     expect(page.get_by_text("3 pipelines · 4 instances")).to_be_visible()
-    branches = page.get_by_role("link", name="blink", exact=True)
-    expect(branches).to_have_count(2)
-    branches.first.click()
-    nav = page.get_by_role("navigation", name="Pipeline branch")
-    expect(nav.get_by_role("link", name="fast", exact=True)).to_be_visible()
-    page.get_by_role("link", name="Participant", exact=True).click()
-    page.locator("#participant-select").select_option("case")
-    nav.get_by_label("Branch", exact=True).select_option("slow/blink")
-    expect(nav.get_by_role("link", name="slow", exact=True)).to_be_visible()
-    expect(page.locator("#participant-select")).to_have_value("case")
-    page.goto(
-        dashboard_url
-        + "/participant/log?source=dummy&instance=slow%2Fblink&participant=case&log=logs%2FCTAP_peek_data%2Fcase.log"
+    expect(page.get_by_role("heading", name="Pipeline graph")).to_be_visible()
+    page.get_by_role("link", name="case", exact=True).click()
+    labels = ["fast/blink/1_clean", "slow/blink/1_clean"]
+    for label, samples in zip(labels, ["512", "640"], strict=True):
+        row = page.get_by_role("row").filter(has=page.get_by_role("link", name=label))
+        expect(row.get_by_role("cell", name=samples, exact=True)).to_be_visible()
+    expect(page.locator("#channel-statistics-table table")).to_be_visible(timeout=30000)
+    page.locator("#statistics-step").select_option(labels[1])
+    expect(page.locator("#channel-statistics-table table")).to_be_visible(timeout=30000)
+    page.get_by_role("link", name=labels[0], exact=True).click()
+    expect(page.locator("#step-select")).to_have_value(labels[0])
+    page.get_by_role("link", name="Venndiff EEG viewer").click()
+    page.wait_for_function(
+        """() => window.Bokeh?.documents.some(doc =>
+            [...doc.all_models].some(m => m.type === "venn_ts.renderer.VennTimeSeriesRenderer"
+                && m.ready && m.last_paint_ms > 0 && !m.error))""",
+        timeout=60000,
+    )
+    for index, slot in enumerate(["step-a", "step-b"]):
+        selected, options = page.evaluate(
+            """name => {
+            const s = Bokeh.documents[0].get_model_by_name(name);
+            return [s.value,s.options];
+        }""",
+            slot,
+        )
+        assert selected == labels[index]
+        assert options == labels
+    visit(
+        page,
+        dashboard_url,
+        "/participant/log?source=dummy&participant=case&log=slow/blink/tppd/logs/CTAP_peek_data/case.log",
     )
     expect(page.get_by_text("slow branch log")).to_be_visible()
-    nav.get_by_label("Branch", exact=True).select_option("fast")
-    expect(page.get_by_text("Output directory missing.")).to_be_visible()
-    expect(
-        page.get_by_text("No participant entry for case in this branch.")
-    ).to_be_visible()

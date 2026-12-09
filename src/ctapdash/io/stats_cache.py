@@ -54,3 +54,37 @@ class DatasetStatsCache:
 
 
 DATASET_STATS = DatasetStatsCache()
+
+
+async def participant_stats(dataset):
+    """Use each recording's owning cache and identify study rows by branch and step."""
+    from ctapdash.io.paths import StudyObservation
+
+    if not isinstance(dataset, StudyObservation):
+        return await DATASET_STATS.get(dataset.source_path)
+
+    import xarray as xr
+
+    parts = []
+    for key, branch in dataset.branches.items():
+        steps = dict(branch.get_step_sets(usable=True))
+        if not steps:
+            continue
+        stats = await DATASET_STATS.get(branch.source_path)
+        indices = []
+        labels = []
+        for i, (case, number) in enumerate(
+            zip(stats.participant.values, stats.step.values, strict=True)
+        ):
+            if case == dataset.participant and number in steps:
+                indices.append(i)
+                labels.append(f"{key}/{steps[number].name}")
+        if indices:
+            parts.append(
+                stats.isel(recording=indices).assign_coords(step=("recording", labels))
+            )
+    return (
+        xr.concat(parts, dim="recording", join="outer")
+        if parts
+        else xr.Dataset(coords={"recording": []})
+    )

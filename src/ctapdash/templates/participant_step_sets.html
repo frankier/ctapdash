@@ -24,7 +24,7 @@
                     <option
                         {% if step_set_number == current_step_set %}selected{% endif %}
                         value="{{ step_set_number }}">
-                        {{ subdir.name }}
+                        {{ step_set_number if study and not instance else subdir.name }}
                     </option>
                 {% endfor %}
             </select>
