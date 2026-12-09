@@ -1,4 +1,4 @@
-from ctapdash.io.paths import ObservationData
+from ctapdash.io.paths import ObservationData, StudyObservation
 
 
 def _comparison_channel_geometry(extrema, mode):
@@ -143,7 +143,7 @@ def _build_comparison(doc, dataset, steps):
     )
     from venn_ts.renderer import TileCoordinator, VennTimeSeriesRenderer
 
-    steps_by_number = dict(steps)
+    steps_by_number = {str(key): path for key, path in steps}
     step_values = [str(number) for number, _path in steps]
     from venn_ts.palettes import PALETTES, PaletteSelector, hull_color
 
@@ -319,7 +319,7 @@ def _build_comparison(doc, dataset, steps):
     viewport = {"x": None, "y": None}
 
     def path_for(value):
-        return steps_by_number[int(value)] / (dataset.participant + ".set")
+        return steps_by_number[value] / (dataset.participant + ".set")
 
     def get_source(value):
         path = path_for(value).resolve()
@@ -366,7 +366,10 @@ def _build_comparison(doc, dataset, steps):
         child=column(
             row(palette_select, palette_help),
             Div(
-                text="Step sets", styles={"margin-top": "10px", "margin-bottom": "2px"}
+                text="Pipeline branches and step sets"
+                if isinstance(dataset, StudyObservation)
+                else "Step sets",
+                styles={"margin-top": "10px", "margin-bottom": "2px"},
             ),
             *step_rows,
             row(remove_step, add_step, styles={"margin-left": "auto"}),
@@ -935,7 +938,7 @@ def _stats_extrema(stats, participant, step, channels):
 
     matches = np.flatnonzero(
         (stats["participant"].values == participant)
-        & (stats["step"].values == int(step))
+        & (stats["step"].values.astype(str) == str(step))
     )
     if len(matches) != 1:
         raise ValueError(
@@ -959,24 +962,29 @@ def venn_time_series_bokeh(doc):
 
     from ctapdash.channels import participant_channel_metadata
     from ctapdash.io.cache import REGISTERED, CacheJobError
-    from ctapdash.io.stats_cache import DATASET_STATS
+    from ctapdash.io.stats_cache import DATASET_STATS, participant_stats
 
     dataset = ObservationData.from_bokeh_doc(doc)
     steps = dataset.get_step_sets()
     if not steps:
         doc.add_root(Div(text=_NO_USABLE_STEPS))
         return
-    stats = DATASET_STATS.get_cached(dataset.source_path)
-    warmer = REGISTERED.get(str(dataset.source_path))
+
+    def owner(directory):
+        root = directory.parent
+        warmer = REGISTERED.get(str(root))
+        if warmer is None:
+            return None, None
+        return warmer, (
+            root,
+            directory / (dataset.participant + ".set"),
+        )
 
     def next_pending_overview():
-        if warmer is None:
-            return None
-        # The initial selectors use the first two usable steps (one twice if alone).
         for _, directory in dataset.get_step_sets(usable=True)[:2]:
-            file = dataset.source_path, directory / (dataset.participant + ".set")
-            if not warmer.ready("rangepyramid", file):
-                return file
+            warmer, file = owner(directory)
+            if warmer is not None and not warmer.ready("rangepyramid", file):
+                return warmer, file
         return None
 
     loading, populate = _build_comparison(doc, dataset, steps)
@@ -1008,20 +1016,22 @@ def venn_time_series_bokeh(doc):
             return
         waiter = asyncio.current_task()
         try:
-            if stats is None and warmer is not None:
-                for _, directory in steps:
-                    file = (
-                        dataset.source_path,
-                        directory / (dataset.participant + ".set"),
-                    )
+            for _, directory in steps:
+                warmer, file = owner(directory)
+                if warmer is not None and DATASET_STATS.get_cached(file[0]) is None:
                     try:
                         await warmer.hurry("transpose", file)
                     except CacheJobError:
                         pass
-            comparison_stats = stats
+            comparison_stats = (
+                None
+                if isinstance(dataset, StudyObservation)
+                else DATASET_STATS.get_cached(dataset.source_path)
+            )
             if comparison_stats is None and dataset.get_step_sets(usable=True):
-                comparison_stats = await DATASET_STATS.get(dataset.source_path)
-            while file := next_pending_overview():
+                comparison_stats = await participant_stats(dataset)
+            while pending := next_pending_overview():
+                warmer, file = pending
                 try:
                     await warmer.hurry("rangepyramid", file)
                 except CacheJobError:

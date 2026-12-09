@@ -189,6 +189,11 @@ def write_branches(root):
                     "stepSetId": "1_clean",
                 }
             instances.append(instance)
+        write_eeglab(
+            root / child / "tppd/1_clean",
+            stem="case",
+            n_times=512 if parent == "fast" else 640,
+        )
         logs = root / child / "tppd/logs/CTAP_peek_data"
         logs.mkdir(parents=True)
         (logs / "case.log").write_text(parent + " branch log")
