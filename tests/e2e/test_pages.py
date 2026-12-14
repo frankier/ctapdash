@@ -488,6 +488,25 @@ def test_cache_progress_across_navigation(page, dashboard_url):
     ).to_have_count(0)
     expect(indicator).to_have_count(1)
     assert len(sockets) == connections  # A fragment update retains the connection.
+    bar = page.locator("#cache-progress-bar")
+    for width in (1280, 320):
+        page.set_viewport_size({"width": width, "height": 720})
+        status.update(completed=9, total=100, dataset="dummy", operation="transpose")
+        sockets[-1].send(template.render(status=status))
+        expect(bar).to_have_attribute("value", "9")
+        card_box = indicator.bounding_box()
+        bar_box = bar.bounding_box()
+        assert card_box["width"] == min(384, width - 32)
+        assert card_box["x"] + card_box["width"] == width - 16
+
+        status.update(
+            completed=10, dataset="long dataset " * 10, operation="statistics"
+        )
+        sockets[-1].send(template.render(status=status))
+        expect(bar).to_have_attribute("value", "10")
+        assert indicator.bounding_box() == card_box
+        assert bar.bounding_box() == bar_box
+
     for state in ("failed", "idle", "scanning"):
         status.update(state=state)
         sockets[-1].send(template.render(status=status))
@@ -507,7 +526,7 @@ def test_real_cache_websocket_snapshot(dashboard_url):
         markup = connection.recv(timeout=10)
         assert 'id="cache-progress"' in markup
         assert 'hx-swap-oob="true"' in markup
-        assert "hidden" in markup or "Warming caches:" in markup
+        assert "hidden" in markup or "Warming caches" in markup
 
 
 @pytest.mark.parametrize("dashboard_url", ["cold_overview"], indirect=True)
