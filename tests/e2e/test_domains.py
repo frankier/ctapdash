@@ -556,3 +556,64 @@ def test_event_gutter_inspection_filters_and_epoch_selection(page, dashboard_url
     expect(guide).to_be_hidden()
     highlight.check()
     expect(guide).to_be_visible()
+
+
+def test_hidpi_wheel_zoom_batches_channels_and_restores_resolution(
+    e2e_browser, dashboard_url
+):
+    page = e2e_browser.new_page(device_scale_factor=2)
+    try:
+        open_viewer(page, dashboard_url)
+        page.wait_for_function(f"""() => {{
+            const m = {MODELS}.find(m => m.type === 'venn_ts.renderer.VennTimeSeriesRenderer');
+            const view = Bokeh.index.find_one(m);
+            return view.resources && view.settle_timer == null;
+        }}""")
+        x, y = page.evaluate(f"""() => {{
+            const m = {MODELS}.find(m => m.type === 'venn_ts.renderer.VennTimeSeriesRenderer');
+            const view = Bokeh.index.find_one(m);
+            const {{gl, program}} = view.resources;
+            const draw = gl.drawArrays.bind(gl);
+            window.draws = [];
+            gl.drawArrays = (mode, first, count) => {{
+                if (gl.getParameter(gl.CURRENT_PROGRAM) === program)
+                    draws.push([gl.getParameter(gl.VIEWPORT)[2], count]);
+                draw(mode, first, count);
+            }};
+            const frame = view.plot_view.frame.bbox;
+            window.frameWidth = frame.width;
+            const box = view.canvas.primary.canvas.getBoundingClientRect();
+            return [box.x + frame.x + frame.width/2, box.y + frame.y + frame.height/2];
+        }}""")
+        page.mouse.move(x, y)
+        page.mouse.wheel(0, -100)
+        page.wait_for_function("""() => {
+            const low = draws.findIndex(([w, n]) => w === Math.round(frameWidth) && n === 12);
+            return low >= 0 && draws.slice(low + 1).some(
+                ([w, n]) => w === Math.round(2 * frameWidth) && n === 12);
+        }""")
+        assert not state(page)["error"]
+    finally:
+        page.close()
+
+
+def test_zoom_uses_cached_ranges_until_replacement_arrives(page, dashboard_url):
+    open_viewer(page, dashboard_url)
+    # Force a different pyramid level and inspect the same frame before the
+    # server can respond, then verify the new tiles replace the fallback.
+    assert page.evaluate(f"""() => {{
+        const m = {MODELS}.find(m => m.type === 'venn_ts.renderer.VennTimeSeriesRenderer');
+        const view = Bokeh.index.find_one(m);
+        const before = [...view.visible_ranges()];
+        m.range_factors = [64];
+        view.plan_requests();
+        const during = [...view.visible_ranges()];
+        return before.length > 0 && during.length === before.length &&
+            during.every(([key, tile], i) => key === before[i][0] && tile.factor === 1);
+    }}""")
+    page.wait_for_function(f"""() => {{
+        const m = {MODELS}.find(m => m.type === 'venn_ts.renderer.VennTimeSeriesRenderer');
+        const ranges = [...Bokeh.index.find_one(m).visible_ranges()];
+        return m.ready && !m.error && ranges.length > 0 &&
+            ranges.every(([, tile]) => tile.factor === 64);
+    }}""")

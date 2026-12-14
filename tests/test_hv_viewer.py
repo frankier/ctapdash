@@ -163,7 +163,7 @@ def test_comparison_view_uses_one_webgl_figure_with_overlaid_layers(
     assert (figure.y_range.start, figure.y_range.end) == (0, 8)
     assert figure.x_range.min_interval == pytest.approx(0.075)
     assert len(custom) == 1
-    assert custom[0].channel_tile_size == 1
+    assert custom[0].channel_tile_size == 8
     assert custom[0].amplitude_scales == pytest.approx([0.2] * 8)
     assert custom[0].sample_count == 1402
     assert len(glyphs) == 3
