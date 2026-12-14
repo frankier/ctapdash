@@ -97,7 +97,7 @@ def test_shader_palette_bits_and_hull_pixels(page, dashboard_url):
                     gl.useProgram(program);
                     const buffer = gl.createBuffer();
                     gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
-                    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -1,1, -1,1, 1,-1, 1,1]), gl.STATIC_DRAW);
+                    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0,0, 1,0, 0,40, 0,40, 1,0, 1,40]), gl.STATIC_DRAW);
                     const position = gl.getAttribLocation(program, 'a_position');
                     gl.enableVertexAttribArray(position);
                     gl.vertexAttribPointer(position, 2, gl.FLOAT, false, 0, 0);
@@ -133,11 +133,11 @@ def test_shader_palette_bits_and_hull_pixels(page, dashboard_url):
                     texture(2,'u_edges',ranges,gl.RGBA,gl.FLOAT);
                     texture(3,'u_ranges_c',third,gl.RGBA,gl.FLOAT);
                     v2('u_texture_size',8,1); v2('u_lookup_size',8,1);
-                    v2('u_frame_origin',0,0); v2('u_frame_size',8,4);
-                    f('u_entry_count',8); f('u_channel_row',0);
+                    v2('u_clip_x',-1,1); v2('u_frame_size',8,4);
+                    f('u_entry_count',8);
                     f('u_source_time_start',0); f('u_source_time_step',1);
                     f('u_x_start',0); f('u_x_end',8); f('u_y_start',0); f('u_y_end',40);
-                    f('u_amplitude_scale',1); f('u_amplitude_offset',0);
+                    gl.vertexAttrib3f(gl.getAttribLocation(program, 'a_channel'), 0, 1, 0);
                     i('u_irregular',0); i('u_hull_visible',show_hull ? 1 : 0);
                     gl.uniform4fv(gl.getUniformLocation(program,'u_palette[0]'),palette.flatMap(rgba));
                     gl.uniform4fv(gl.getUniformLocation(program,'u_hull_color'),rgba(hull));
