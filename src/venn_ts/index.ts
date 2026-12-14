@@ -1,7 +1,7 @@
 import {EventChoiceTable} from "./event_choice_table"
 import {EventTypeTable} from "./event_type_table"
 import {EventGutter} from "./event_gutter"
-import {VennTimeSeriesRenderer} from "./vennrender"
+import {TraceOverlay, VennTimeSeriesRenderer} from "./vennrender"
 
 import {ChannelSelector} from "./channel_selector"
 
@@ -14,6 +14,7 @@ register_models({
     EventGutter,
     EventTypeTable,
     PaletteSelector,
+    TraceOverlay,
     VennTimeSeriesRenderer,
     ChannelAxis,
     ChannelSelector,

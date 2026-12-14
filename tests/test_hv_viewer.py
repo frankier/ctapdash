@@ -48,7 +48,7 @@ def test_comparison_channel_geometry_modes():
         assert mapped_span == pytest.approx(0.8)
 
 
-def test_comparison_view_uses_one_webgl_figure_with_overlaid_layers(
+def test_comparison_view_uses_one_canvas_figure_with_overlaid_layers(
     tmp_path, monkeypatch
 ):
     from venn_ts.range_series import RecordingTileSource
@@ -157,7 +157,7 @@ def test_comparison_view_uses_one_webgl_figure_with_overlaid_layers(
         scrollbar.orientation: scrollbar for scrollbar in scrollbars
     }
     assert figure.yaxis[0].axis_label is None
-    assert figure.output_backend == "webgl"
+    assert figure.output_backend == "canvas"
     assert figure.min_height == 180
     assert figure.sizing_mode == "stretch_both"
     assert (figure.y_range.start, figure.y_range.end) == (0, 8)
@@ -168,6 +168,7 @@ def test_comparison_view_uses_one_webgl_figure_with_overlaid_layers(
     assert custom[0].sample_count == 1402
     assert len(glyphs) == 3
     overlay_glyphs = [glyph for glyph in glyphs if glyph.name is not None]
+    assert all(glyph.level == "overlay" for glyph in overlay_glyphs)
     assert all(
         glyph.data_source in {custom[0].line_source_a, custom[0].line_source_b}
         for glyph in overlay_glyphs

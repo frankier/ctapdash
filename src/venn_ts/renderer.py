@@ -18,7 +18,7 @@ from bokeh.core.properties import (
     Tuple,
 )
 from bokeh.document import Document
-from bokeh.models import ColumnDataSource, Renderer
+from bokeh.models import ColumnDataSource, GlyphRenderer, Renderer
 
 from venn_ts.venn import VennManifest, load_page, pack_pages
 from venn_ts.range_series import RangeSeries
@@ -72,6 +72,10 @@ EMPTY_LINE_TILE_METADATA = {
     "offset": [],
     "length": [],
 }
+
+
+class TraceOverlay(GlyphRenderer):
+    """Clip line traces to the plot frame above the WebGL canvas."""
 
 
 class VennTimeSeriesRenderer(Renderer):
@@ -133,7 +137,7 @@ class VennTimeSeriesRenderer(Renderer):
     error = String(default="", help="Actionable renderer or protocol failure")
     composition_mode = String(
         default="pending",
-        help="Active client composition path: bokeh_webgl or readback",
+        help="Active client composition path",
     )
     current_lod = Int(default=1)
     cpu_cache_bytes = Int(default=0)
