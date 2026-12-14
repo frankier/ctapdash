@@ -43,13 +43,13 @@ def configure_domain_axis(plot, domain, *, epoch_visible=False, epochs=True):
             labels=labels,
             colors=["#777777"] * len(positions),
             show_labels=epochs,
-            level="annotation",
+            level="overlay",
             name="domain-break",
         )
     )
     if not epochs:
         return []
-    markers = [DomainMarkers(dashed=True, level="annotation", name="epoch-start")]
+    markers = [DomainMarkers(dashed=True, level="overlay", name="epoch-start")]
     update_epoch_markers(plot, domain, epoch_visible, markers)
     plot.renderers.extend(markers)
     return markers

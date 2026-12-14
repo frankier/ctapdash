@@ -1,3 +1,4 @@
+import {GlyphRenderer, GlyphRendererView} from "@bokehjs/models/renderers/glyph_renderer"
 import {Renderer, RendererView} from "@bokehjs/models/renderers/renderer"
 import {ColumnDataSource} from "@bokehjs/models/sources/column_data_source"
 import type {Context2d} from "@bokehjs/core/util/canvas"
@@ -92,7 +93,19 @@ type GLResources = {
     buffer: WebGLBuffer
 }
 
-type InternalReglWrapper = {_regl?: {_refresh?: () => void}}
+// Bokeh clips glyphs automatically on the primary canvas, but overlays opt in.
+class TraceOverlayView extends GlyphRendererView {
+    override get needs_clip(): boolean {
+        return true
+    }
+}
+
+export class TraceOverlay extends GlyphRenderer {
+    static __module__ = "venn_ts.renderer"
+    static {
+        this.prototype.default_view = TraceOverlayView
+    }
+}
 
 const vertex_source = `
 attribute vec2 a_position;
@@ -116,7 +129,6 @@ uniform float u_x_start;
 uniform float u_x_end;
 uniform float u_y_start;
 uniform float u_y_end;
-uniform vec2 u_frame_origin;
 uniform vec2 u_frame_size;
 uniform float u_amplitude_scale;
 uniform float u_amplitude_offset;
@@ -129,7 +141,7 @@ vec2 texel_position(float index) {
 }
 
 void main() {
-  float local_x = gl_FragCoord.x - u_frame_origin.x;
+  float local_x = gl_FragCoord.x;
   float x0 = u_x_start + (local_x - 0.5) / u_frame_size.x * (u_x_end - u_x_start);
   float x1 = u_x_start + (local_x + 0.5) / u_frame_size.x * (u_x_end - u_x_start);
   // Aggregate the entries that start inside this pixel's x span.  When the
@@ -183,7 +195,7 @@ void main() {
       has_b = true;
     }
   }
-  float local_y = gl_FragCoord.y - u_frame_origin.y;
+  float local_y = gl_FragCoord.y;
   float plot_y = u_y_start + local_y / u_frame_size.y * (u_y_end - u_y_start);
   // The pixel row covers a value extent, not a point, so degenerate
   // (zero-height) ranges still light the single row whose extent contains
@@ -260,12 +272,17 @@ export class VennTimeSeriesRendererView extends RendererView {
     private use_counter = 0
     private selected_range_factor = 1
     private selected_line_factor = 1
-    private context_canvas: HTMLCanvasElement | null = null
+    private lost = false
+    private readonly surface = document.createElement("canvas")
     private requested_at = new Map<string, number>()
     private failure_counts = new Map<string, number>()
 
     override initialize(): void {
         super.initialize()
+        this.surface.className = "venn-webgl"
+        this.surface.style.cssText = "position:absolute;pointer-events:none"
+        this.surface.addEventListener("webglcontextlost", this.context_lost)
+        this.surface.addEventListener("webglcontextrestored", this.context_restored)
     }
 
     override connect_signals(): void {
@@ -281,6 +298,7 @@ export class VennTimeSeriesRendererView extends RendererView {
             this.schedule()
         })
         for (const property of [
+            this.model.properties.visible,
             this.model.properties.venn_visible,
             this.model.properties.lines_visible,
             this.model.properties.amplitude_scales,
@@ -335,7 +353,7 @@ export class VennTimeSeriesRendererView extends RendererView {
             this.plan_requests()
             this.update_lines()
             this.update_pagers()
-            this.request_paint()
+            this.draw()
         })
     }
 
@@ -993,6 +1011,7 @@ export class VennTimeSeriesRendererView extends RendererView {
 
     private update_lines(): void {
         if (!this.model.lines_visible) {
+            if (this.model.line_source_a.get_length() == 0) return
             this.model.line_source_a.data = {xs: [], ys: [], channel: []}
             this.model.line_source_b.data = {xs: [], ys: [], channel: []}
             this.model.line_source_c.data = {xs: [], ys: [], channel: []}
@@ -1054,7 +1073,7 @@ export class VennTimeSeriesRendererView extends RendererView {
 
     private compile_shader(gl: WebGLRenderingContext, type: number, source: string): WebGLShader {
         const shader = gl.createShader(type)
-        if (shader == null) throw new Error("Bokeh WebGL could not allocate a shader")
+        if (shader == null) throw new Error("WebGL could not allocate a shader")
         gl.shaderSource(shader, source)
         gl.compileShader(shader)
         if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
@@ -1066,18 +1085,19 @@ export class VennTimeSeriesRendererView extends RendererView {
     }
 
     private get_resources(): GLResources {
-        const state = this.canvas.webgl
-        if (state == null) throw new Error("Bokeh's WebGL output backend is required")
-        const gl = state.canvas.getContext("webgl")
-        if (gl == null) throw new Error("Bokeh's shared WebGL context is unavailable")
-        if (this.resources?.gl == gl && gl.isProgram(this.resources.program)) return this.resources
-        this.delete_resources()
+        if (this.resources != null) return this.resources
+        const gl = this.surface.getContext("webgl", {
+            antialias: false,
+            depth: false,
+            premultipliedAlpha: false,
+        })
+        if (gl == null) throw new Error("WebGL is unavailable")
         if (gl.getExtension("OES_texture_float") == null)
             throw new Error("floating-point textures are unavailable")
         const vertex = this.compile_shader(gl, gl.VERTEX_SHADER, vertex_source)
         const fragment = this.compile_shader(gl, gl.FRAGMENT_SHADER, fragment_source)
         const program = gl.createProgram()
-        if (program == null) throw new Error("Bokeh WebGL could not allocate a shader program")
+        if (program == null) throw new Error("WebGL could not allocate a shader program")
         gl.attachShader(program, vertex)
         gl.attachShader(program, fragment)
         gl.linkProgram(program)
@@ -1086,21 +1106,16 @@ export class VennTimeSeriesRendererView extends RendererView {
         if (!gl.getProgramParameter(program, gl.LINK_STATUS))
             throw new Error(gl.getProgramInfoLog(program) ?? "shader link failed")
         const buffer = gl.createBuffer()
-        if (buffer == null) throw new Error("Bokeh WebGL could not allocate geometry")
+        if (buffer == null) throw new Error("WebGL could not allocate geometry")
         this.resources = {gl, program, buffer}
         this.model.shader_compilations += 1
-        if (this.context_canvas != state.canvas) {
-            this.context_canvas?.removeEventListener("webglcontextlost", this.context_lost)
-            this.context_canvas?.removeEventListener("webglcontextrestored", this.context_restored)
-            this.context_canvas = state.canvas
-            this.context_canvas.addEventListener("webglcontextlost", this.context_lost)
-            this.context_canvas.addEventListener("webglcontextrestored", this.context_restored)
-        }
         return this.resources
     }
 
     private context_lost = (event: Event): void => {
         event.preventDefault()
+        this.lost = true
+        this.surface.hidden = true
         this.resources = null
         this.gpu_tiles.clear()
         this.model.gpu_cache_bytes = 0
@@ -1108,7 +1123,7 @@ export class VennTimeSeriesRendererView extends RendererView {
     }
 
     private context_restored = (): void => {
-        this.resources = null
+        this.lost = false
         this.schedule()
     }
 
@@ -1124,7 +1139,7 @@ export class VennTimeSeriesRendererView extends RendererView {
             valid = gl.createTexture(),
             edges = gl.createTexture()
         if (ranges == null || ranges_c == null || valid == null || edges == null)
-            throw new Error("Bokeh WebGL could not allocate tile textures")
+            throw new Error("WebGL could not allocate tile textures")
         gl.bindTexture(gl.TEXTURE_2D, ranges)
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST)
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST)
@@ -1272,54 +1287,52 @@ export class VennTimeSeriesRendererView extends RendererView {
         this.model.gpu_cache_bytes = bytes
     }
 
-    private clip_x(
-        value: number,
-        canvas_width: number,
-        origin_x: number,
-        frame_width: number,
-    ): number {
-        const range = this.coordinates.x_source
-        return (
-            (2 * (origin_x + ((value - range.start) / (range.end - range.start)) * frame_width)) /
-                canvas_width -
-            1
-        )
-    }
-
-    private clip_y(
-        value: number,
-        canvas_height: number,
-        origin_y: number,
-        frame_height: number,
-    ): number {
-        const range = this.coordinates.y_source
-        return (
-            (2 * (origin_y + ((value - range.start) / (range.end - range.start)) * frame_height)) /
-                canvas_height -
-            1
-        )
-    }
-
-    protected override _paint(_ctx: Context2d): void {
+    protected override _paint(ctx: Context2d): void {
+        const {surface, canvas} = this
+        const {x, y, width, height} = this.plot_view.frame.bbox
+        if (this.plot_view.is_forcing_paint) {
+            // Save/Copy repaints into a new canvas. Capture before WebGL discards its buffer.
+            this.draw()
+            // Undo the half-pixel translation Bokeh applies for stroking lines.
+            const shift = ctx.layer.hidpi ? 0.5 : 0
+            if (!surface.hidden) ctx.drawImage(surface, x - shift, y - shift, width, height)
+            return
+        }
+        // Keep the live surface between the guides and the clipped trace overlays.
+        if (surface.nextSibling != canvas.overlays.el) {
+            canvas.overlays.el.before(surface)
+            this.schedule()
+        }
+        const w = Math.max(1, Math.round(width * canvas.pixel_ratio))
+        const h = Math.max(1, Math.round(height * canvas.pixel_ratio))
+        if (surface.width != w || surface.height != h) {
+            if (surface.width != w) surface.width = w
+            if (surface.height != h) surface.height = h
+            this.schedule()
+        }
+        Object.assign(surface.style, {
+            left: `${x}px`,
+            top: `${y}px`,
+            width: `${width}px`,
+            height: `${height}px`,
+        })
         this.update_pagers()
-        if (!this.model.venn_visible) return
+    }
+
+    private draw(): void {
+        const {surface} = this
+        surface.hidden = this.lost || !this.displayed || !this.model.venn_visible
+        if (surface.hidden || !surface.isConnected) return
         const paint_started = performance.now()
         try {
             const resources = this.get_resources(),
                 {gl, program, buffer} = resources
-            const state = this.canvas.webgl!,
-                canvas = state.canvas,
-                bbox = this.plot_view.frame.bbox,
-                ratio = this.canvas.pixel_ratio
-            const frame_width = Math.max(1, Math.round(bbox.width * ratio)),
-                frame_height = Math.max(1, Math.round(bbox.height * ratio))
-            const origin_x = Math.round(bbox.x * ratio),
-                origin_y = Math.round(canvas.height - (bbox.y + bbox.height) * ratio)
-            gl.viewport(0, 0, canvas.width, canvas.height)
-            gl.enable(gl.SCISSOR_TEST)
-            gl.scissor(origin_x, origin_y, frame_width, frame_height)
-            gl.disable(gl.BLEND)
-            gl.disable(gl.DEPTH_TEST)
+            const {width: frame_width, height: frame_height} = surface
+            const {x_source: x, y_source: y} = this.coordinates
+            const clip_x = (v: number) => (2 * (v - x.start)) / (x.end - x.start) - 1
+            const clip_y = (v: number) => (2 * (v - y.start)) / (y.end - y.start) - 1
+            gl.viewport(0, 0, frame_width, frame_height)
+            gl.clear(gl.COLOR_BUFFER_BIT)
             gl.useProgram(program)
             gl.bindBuffer(gl.ARRAY_BUFFER, buffer)
             const position = gl.getAttribLocation(program, "a_position")
@@ -1335,7 +1348,6 @@ export class VennTimeSeriesRendererView extends RendererView {
             uniform1f("u_x_end", this.coordinates.x_source.end)
             uniform1f("u_y_start", this.coordinates.y_source.start)
             uniform1f("u_y_end", this.coordinates.y_source.end)
-            gl.uniform2f(gl.getUniformLocation(program, "u_frame_origin"), origin_x, origin_y)
             gl.uniform2f(gl.getUniformLocation(program, "u_frame_size"), frame_width, frame_height)
             const palette =
                 this.model.palette.length == 8
@@ -1403,10 +1415,10 @@ export class VennTimeSeriesRendererView extends RendererView {
                             const channel = tile.channel_start + local
                             const y0 = this.model.channel_y_mins[channel],
                                 y1 = this.model.channel_y_maxs[channel]
-                            const left = this.clip_x(x0, canvas.width, origin_x, frame_width),
-                                right = this.clip_x(x1, canvas.width, origin_x, frame_width)
-                            const bottom = this.clip_y(y0, canvas.height, origin_y, frame_height),
-                                top = this.clip_y(y1, canvas.height, origin_y, frame_height)
+                            const left = clip_x(x0),
+                                right = clip_x(x1)
+                            const bottom = clip_y(y0),
+                                top = clip_y(y1)
                             gl.bufferData(
                                 gl.ARRAY_BUFFER,
                                 new Float32Array([
@@ -1432,16 +1444,11 @@ export class VennTimeSeriesRendererView extends RendererView {
                         }
                     }
                 }
-            gl.disableVertexAttribArray(position)
-            gl.disable(gl.SCISSOR_TEST)
-            const refresh = (this.canvas.webgl!.regl_wrapper as unknown as InternalReglWrapper)
-                ._regl?._refresh
-            if (refresh == null) throw new Error("Bokeh's regl refresh hook is unavailable")
-            refresh()
-            this.model.composition_mode = "bokeh_webgl"
+            this.model.composition_mode = "dedicated_webgl"
             this.model.last_paint_ms = performance.now() - paint_started
         } catch (error) {
-            this.model.error = `Venn rendering requires Bokeh WebGL with float textures: ${error}`
+            surface.hidden = true
+            this.model.error = `Venn rendering requires WebGL with float textures: ${error}`
         }
     }
 
@@ -1456,6 +1463,7 @@ export class VennTimeSeriesRendererView extends RendererView {
             }
             gl.deleteBuffer(buffer)
             gl.deleteProgram(program)
+            gl.getExtension("WEBGL_lose_context")?.loseContext()
         }
         this.gpu_tiles.clear()
         this.resources = null
@@ -1464,11 +1472,12 @@ export class VennTimeSeriesRendererView extends RendererView {
 
     override remove(): void {
         if (this.frame_request != null) cancelAnimationFrame(this.frame_request)
-        this.context_canvas?.removeEventListener("webglcontextlost", this.context_lost)
-        this.context_canvas?.removeEventListener("webglcontextrestored", this.context_restored)
+        this.surface.removeEventListener("webglcontextlost", this.context_lost)
+        this.surface.removeEventListener("webglcontextrestored", this.context_restored)
         for (const pager of this.pager_elements ?? []) pager.el.remove()
         this.status_element?.remove()
         this.delete_resources()
+        this.surface.remove()
         this.range_tiles.clear()
         this.line_tiles.clear()
         this.epoch_tiles.clear()

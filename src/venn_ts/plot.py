@@ -123,6 +123,7 @@ def _build_comparison(doc, dataset, steps):
         Dialog,
         Div,
         FixedTicker,
+        MultiLine,
         Select,
         Toggle,
         Tooltip,
@@ -141,7 +142,7 @@ def _build_comparison(doc, dataset, steps):
     from venn_ts.range_series import (
         RecordingTileSource,
     )
-    from venn_ts.renderer import TileCoordinator, VennTimeSeriesRenderer
+    from venn_ts.renderer import TileCoordinator, TraceOverlay, VennTimeSeriesRenderer
 
     steps_by_number = {str(key): path for key, path in steps}
     step_values = [str(number) for number, _path in steps]
@@ -734,14 +735,11 @@ def _build_comparison(doc, dataset, steps):
             plot.background_fill_color = colors()[0]
             plot.renderers.append(renderer)
             event_controls.attach(plot, domain, selected_steps)
-            line_renderers = [
-                plot.multi_line(
-                    xs="xs",
-                    ys="ys",
-                    source=source,
-                    line_color=colors()[1 << i],
-                    line_width=1,
-                    line_alpha=1,
+            plot.renderers.extend(
+                TraceOverlay(
+                    glyph=MultiLine(xs="xs", ys="ys", line_color=colors()[1 << i]),
+                    data_source=source,
+                    level="overlay",
                     name=f"step set {step}",
                 )
                 for i, (step, source) in enumerate(
@@ -754,7 +752,7 @@ def _build_comparison(doc, dataset, steps):
                         ),
                     )
                 )
-            ]
+            )
             style_axes(plot, channels, geometry)
             epoch_markers.extend(
                 configure_domain_axis(plot, domain, epoch_visible=enabled(epoch_toggle))
@@ -885,7 +883,6 @@ def _build_comparison(doc, dataset, steps):
             sizing_mode="stretch_both",
             tools="box_zoom,reset,save",
             active_drag="box_zoom",
-            output_backend="webgl",
             min_border_top=29,
         )
         plot.toolbar.logo = None

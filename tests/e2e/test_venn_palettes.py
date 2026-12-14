@@ -133,7 +133,7 @@ def test_shader_palette_bits_and_hull_pixels(page, dashboard_url):
                     texture(2,'u_edges',ranges,gl.RGBA,gl.FLOAT);
                     texture(3,'u_ranges_c',third,gl.RGBA,gl.FLOAT);
                     v2('u_texture_size',8,1); v2('u_lookup_size',8,1);
-                    v2('u_frame_origin',0,0); v2('u_frame_size',8,4);
+                    v2('u_frame_size',8,4);
                     f('u_entry_count',8); f('u_channel_row',0);
                     f('u_source_time_start',0); f('u_source_time_step',1);
                     f('u_x_start',0); f('u_x_end',8); f('u_y_start',0); f('u_y_end',40);
