@@ -1,9 +1,15 @@
 {% set active = status is defined and status.state == 'warming' and status.operation and status.total > status.completed %}
 <aside id="cache-progress" hx-swap-oob="true" {% if not active %}hidden{% endif %}
        role="status" aria-live="polite"
-       class="fixed bottom-4 right-4 z-40 rounded bg-white p-3 shadow-lg border max-w-sm text-sm">
+       class="fixed bottom-4 inset-x-4 ml-auto z-40 rounded bg-white p-3 shadow-lg border max-w-sm text-sm">
     {% if active %}
-    <div id="cache-progress-label">Warming caches: {{ status.completed }}/{{ status.total }} ({{ status.dataset }}, {{ status.operation }})</div>
-    <progress id="cache-progress-bar" class="w-full" max="{{ status.total }}" value="{{ status.completed }}"></progress>
+    <div class="flex justify-between gap-2">
+        <span id="cache-progress-label" class="truncate">Warming caches</span>
+        <span class="shrink-0 tabular-nums">{{ status.completed }}/{{ status.total }}</span>
+    </div>
+    <progress id="cache-progress-bar" aria-labelledby="cache-progress-label"
+              class="my-2 block h-2 w-full" max="{{ status.total }}" value="{{ status.completed }}"></progress>
+    {% set details = status.dataset ~ ' · ' ~ status.operation %}
+    <div class="truncate text-gray-600" title="{{ details }}">{{ details }}</div>
     {% endif %}
 </aside>
