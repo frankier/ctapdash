@@ -274,7 +274,6 @@ export class VennTimeSeriesRendererView extends RendererView {
     private selected_line_factor = 1
     private lost = false
     private readonly surface = document.createElement("canvas")
-    private requested_at = new Map<string, number>()
     private failure_counts = new Map<string, number>()
 
     override initialize(): void {
@@ -560,13 +559,9 @@ export class VennTimeSeriesRendererView extends RendererView {
     private plan_requests(): void {
         this.selected_range_factor = this.choose_factor(this.model.range_factors)
         this.selected_line_factor = this.choose_factor(this.model.line_factors)
-        this.model.current_lod = this.model.venn_visible
-            ? this.selected_range_factor
-            : this.selected_line_factor
         const channel_pages = this.visible_channel_pages(1)
         const candidates: [string, number, number, number][] = []
-        let hits = 0,
-            misses = 0
+        let missing = false
         for (const [layer, enabled, factor] of [
             ["venn", this.model.venn_visible, this.selected_range_factor],
             ["lines", this.model.lines_visible, this.selected_line_factor],
@@ -574,17 +569,13 @@ export class VennTimeSeriesRendererView extends RendererView {
             if (!enabled) continue
             for (const x_page of this.visible_x_pages(layer, factor, 1))
                 for (const channel_page of channel_pages) {
+                    if (this.has_tile(layer, factor, x_page, channel_page)) continue
+                    missing = true
                     const key = this.tile_key(layer, factor, x_page, channel_page)
-                    if (this.has_tile(layer, factor, x_page, channel_page)) hits += 1
-                    else {
-                        misses += 1
-                        if (!this.in_flight.has(key) && (this.failure_counts.get(key) ?? 0) < 3)
-                            candidates.push([layer, factor, x_page, channel_page])
-                    }
+                    if (!this.in_flight.has(key) && (this.failure_counts.get(key) ?? 0) < 3)
+                        candidates.push([layer, factor, x_page, channel_page])
                 }
         }
-        this.model.cache_hits = hits
-        this.model.cache_misses = misses
         candidates.sort((a, b) => {
             // Fill one channel from left to right before proceeding downwards.
             // Pair the two layers at each x page so the line and Venn views become
@@ -599,14 +590,10 @@ export class VennTimeSeriesRendererView extends RendererView {
         if (this.in_flight.size >= 16) return
         const batch = candidates.slice(0, Math.min(8, 16 - this.in_flight.size))
         if (batch.length == 0) {
-            this.model.ready = this.in_flight.size == 0 && misses == 0
+            this.model.ready = this.in_flight.size == 0 && !missing
             return
         }
-        for (const [layer, factor, x_page, channel_page] of batch) {
-            const key = this.tile_key(layer, factor, x_page, channel_page)
-            this.in_flight.add(key)
-            this.requested_at.set(key, performance.now())
-        }
+        for (const tile of batch) this.in_flight.add(this.tile_key(...tile))
         this.model.ready = false
         this.model.requested_tiles = batch
         this.model.request_seq += 1
@@ -638,10 +625,6 @@ export class VennTimeSeriesRendererView extends RendererView {
                     if (succeeded) this.failure_counts.delete(key)
                     else if (current)
                         this.failure_counts.set(key, (this.failure_counts.get(key) ?? 0) + 1)
-                    const requested = this.requested_at.get(key)
-                    if (requested != null)
-                        this.model.last_tile_latency_ms = performance.now() - requested
-                    this.requested_at.delete(key)
                     this.in_flight.delete(key)
                 }
             if (failed) this.epoch_chunks = []
@@ -1006,7 +989,6 @@ export class VennTimeSeriesRendererView extends RendererView {
             }
             bytes -= tile.bytes
         }
-        this.model.cpu_cache_bytes = bytes
     }
 
     private update_lines(): void {
@@ -1108,7 +1090,6 @@ export class VennTimeSeriesRendererView extends RendererView {
         const buffer = gl.createBuffer()
         if (buffer == null) throw new Error("WebGL could not allocate geometry")
         this.resources = {gl, program, buffer}
-        this.model.shader_compilations += 1
         return this.resources
     }
 
@@ -1118,7 +1099,6 @@ export class VennTimeSeriesRendererView extends RendererView {
         this.surface.hidden = true
         this.resources = null
         this.gpu_tiles.clear()
-        this.model.gpu_cache_bytes = 0
         this.model.ready = false
     }
 
@@ -1284,7 +1264,6 @@ export class VennTimeSeriesRendererView extends RendererView {
             this.gpu_tiles.delete(key)
             bytes -= tile.bytes
         }
-        this.model.gpu_cache_bytes = bytes
     }
 
     protected override _paint(ctx: Context2d): void {
@@ -1323,7 +1302,6 @@ export class VennTimeSeriesRendererView extends RendererView {
         const {surface} = this
         surface.hidden = this.lost || !this.displayed || !this.model.venn_visible
         if (surface.hidden || !surface.isConnected) return
-        const paint_started = performance.now()
         try {
             const resources = this.get_resources(),
                 {gl, program, buffer} = resources
@@ -1444,8 +1422,6 @@ export class VennTimeSeriesRendererView extends RendererView {
                         }
                     }
                 }
-            this.model.composition_mode = "dedicated_webgl"
-            this.model.last_paint_ms = performance.now() - paint_started
         } catch (error) {
             surface.hidden = true
             this.model.error = `Venn rendering requires WebGL with float textures: ${error}`
@@ -1467,7 +1443,6 @@ export class VennTimeSeriesRendererView extends RendererView {
         }
         this.gpu_tiles.clear()
         this.resources = null
-        this.model.gpu_cache_bytes = 0
     }
 
     override remove(): void {
@@ -1551,18 +1526,8 @@ export namespace VennTimeSeriesRenderer {
         data_cache_bytes: p.Property<number>
         ready: p.Property<boolean>
         error: p.Property<string>
-        current_lod: p.Property<number>
-        composition_mode: p.Property<string>
         venn_visible: p.Property<boolean>
         lines_visible: p.Property<boolean>
-        cpu_cache_bytes: p.Property<number>
-        gpu_cache_bytes: p.Property<number>
-        cache_hits: p.Property<number>
-        cache_misses: p.Property<number>
-        shader_compilations: p.Property<number>
-        tile_requests: p.Property<number>
-        last_tile_latency_ms: p.Property<number>
-        last_paint_ms: p.Property<number>
     }
 }
 
@@ -1636,18 +1601,8 @@ export class VennTimeSeriesRenderer extends Renderer {
                 data_cache_bytes: [Int, 64 * 1024 * 1024],
                 ready: [Bool, false],
                 error: [Str, ""],
-                current_lod: [Int, 1],
-                composition_mode: [Str, "pending"],
                 venn_visible: [Bool, true],
                 lines_visible: [Bool, true],
-                cpu_cache_bytes: [Int, 0],
-                gpu_cache_bytes: [Int, 0],
-                cache_hits: [Int, 0],
-                cache_misses: [Int, 0],
-                shader_compilations: [Int, 0],
-                tile_requests: [Int, 0],
-                last_tile_latency_ms: [Float, 0],
-                last_paint_ms: [Float, 0],
             }),
         )
     }

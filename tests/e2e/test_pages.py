@@ -147,6 +147,15 @@ def test_step_without_participant_recording(page, dashboard_url):
     )
 
 
+def wait_for_venn_tiles(page):
+    page.wait_for_function(
+        """() => window.Bokeh?.documents.some(doc =>
+            [...doc.all_models].some(m => m.type === "venn_ts.renderer.VennTimeSeriesRenderer"
+                && m.ready && !m.error && Bokeh.index.find_one(m)?.gpu_tiles.size > 0))""",
+        timeout=60000,
+    )
+
+
 def test_venndiff_eeg(page, dashboard_url):
     visit(page, dashboard_url, "/participant/overview" + QUERY)
     autoload = []
@@ -166,13 +175,7 @@ def test_venndiff_eeg(page, dashboard_url):
     expect(step_selectors).to_have_count(2)
     expect(step_selectors.nth(0)).to_have_value("1")
     expect(step_selectors.nth(1)).to_have_value("2")
-    page.wait_for_function(
-        """() => Bokeh.documents.some(doc =>
-        [...doc.all_models].some(model =>
-            model.type === "venn_ts.renderer.VennTimeSeriesRenderer" && model.ready &&
-            model.tile_requests > 0 && model.error === ""))""",
-        timeout=60000,
-    )
+    wait_for_venn_tiles(page)
 
 
 @pytest.mark.parametrize(
@@ -217,13 +220,7 @@ def test_venndiff_deepest_zoom_stays_on_screen(page, dashboard_url):
     visit(page, dashboard_url, "/participant/overview" + QUERY)
     page.locator("#viewer").get_by_role("link", name="Venndiff EEG viewer").click()
     expect(page.locator(".bokeh-host canvas").first).to_be_visible(timeout=60000)
-    page.wait_for_function(
-        """() => typeof Bokeh !== "undefined" && Bokeh.documents.some(doc =>
-        [...doc.all_models].some(model =>
-            model.type === "venn_ts.renderer.VennTimeSeriesRenderer" && model.ready &&
-            model.tile_requests > 0 && model.error === ""))""",
-        timeout=60000,
-    )
+    wait_for_venn_tiles(page)
 
     def model_state(expression):
         return page.evaluate(f"""() => {{
@@ -549,12 +546,8 @@ def test_venndiff_cold_start(page, dashboard_url):
         expect(page.get_by_role("button", name="Select channels")).to_be_disabled()
     finally:
         release.touch()
-    page.wait_for_function(
-        """() => window.originalPage && Bokeh.documents.some(doc =>
-            [...doc.all_models].some(m => m.type === "venn_ts.renderer.VennTimeSeriesRenderer"
-                && m.ready && m.last_paint_ms > 0 && m.tile_requests > 0 && !m.error))""",
-        timeout=60000,
-    )
+    wait_for_venn_tiles(page)
+    assert page.evaluate("window.originalPage")
     expect(page.get_by_text("Preparing EEG overview...", exact=True)).to_be_hidden()
 
     assert page.evaluate("""() => {
@@ -599,12 +592,7 @@ def test_study_navigation_and_bookmarked_branch(page, dashboard_url):
     page.get_by_role("link", name=labels[0], exact=True).click()
     expect(page.locator("#step-select")).to_have_value(labels[0])
     page.get_by_role("link", name="Venndiff EEG viewer").click()
-    page.wait_for_function(
-        """() => window.Bokeh?.documents.some(doc =>
-            [...doc.all_models].some(m => m.type === "venn_ts.renderer.VennTimeSeriesRenderer"
-                && m.ready && m.last_paint_ms > 0 && !m.error))""",
-        timeout=60000,
-    )
+    wait_for_venn_tiles(page)
     for index, slot in enumerate(["step-a", "step-b"]):
         selected, options = page.evaluate(
             """name => {
