@@ -19,7 +19,7 @@ def diagnostics():
             "--style",
             "compact",
             "--predicate",
-            """(process CONTAINS "WebKit" OR process == "Safari" OR process == "kernel" OR process == "sandboxd") AND
+            """(process CONTAINS "WebKit" OR process == "Safari" OR process == "kernel" AND eventMessage CONTAINS[c] "deny" OR process == "sandboxd") AND
         (eventMessage CONTAINS[c] "IOSurface" OR eventMessage CONTAINS[c] "ImageBuffer" OR eventMessage CONTAINS[c] "GraphicsContext" OR
         eventMessage CONTAINS[c] "RenderingBackend" OR eventMessage CONTAINS[c] "CGContext" OR eventMessage CONTAINS[c] "GPUProcessProxy::didBecome" OR eventMessage CONTAINS[c] "accelerat")""",
         ],

@@ -6,17 +6,18 @@ permissions:
   contents: read
 jobs:
   probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        dom: ["YES", "NO"]
+    env:
+      DOM: ${{ matrix.dom }}
     runs-on: macos-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - run: |
           sysctl hw.physicalcpu hw.logicalcpu
-          clang -fobjc-arc -framework Cocoa -framework WebKit tests/e2e/CanvasProbe.m -o canvas
-          for mode in default on off; do
-            ./canvas "$mode" || echo "PROBE failed $mode"
-          done
-          ./canvas default -WebKit2GPUProcessForDOMRendering YES
       - uses: astral-sh/setup-uv@v6
         with:
           python-version: "3.14"
@@ -26,14 +27,18 @@ jobs:
           sudo safaridriver --enable
           uv sync --locked --group test --group benchmark
           uv run --no-sync python -m ctapdash.build
-          open -a Safari --args -WebKit2GPUProcessForDOMRendering YES
-          sleep 3
-          ps -o pid,command -p "$(pgrep -x Safari | head -1)"
-          ZOOM_BROWSER=safari uv run --no-sync python -m pytest -qs tests/e2e/probe_safari.py tests/e2e/benchmark_zoom.py
+          # Isolated hosted VM only. Let safaridriver launch Safari itself.
+          defaults write -g WebKit2GPUProcessForDOMRendering -bool "$DOM"
+          trap 'defaults delete -g WebKit2GPUProcessForDOMRendering' EXIT
+          defaults read -g WebKit2GPUProcessForDOMRendering
+          uv run --no-sync python -m pytest -qs tests/e2e/probe_safari.py
+          if [[ "$DOM" == YES ]]; then
+            ZOOM_BROWSER=safari uv run --no-sync python -m pytest -qs tests/e2e/benchmark_zoom.py
+          fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: safari-zoom
+          name: safari-zoom-${{ matrix.dom }}
           path: profiles/zoom-safari.json
       - if: always()
         run: |
