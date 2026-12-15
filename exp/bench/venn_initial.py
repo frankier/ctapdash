@@ -208,7 +208,7 @@ async def main():
             assert len(plots) == 1, (
                 f"Expected an actual plot, not an error container: {[type(r).__name__ + ':' + getattr(r, 'text', '')[:300] for r in session.document.roots]} timings={timings}"
             )
-            assert plots[0].tile_requests == 0
+            assert plots[0].request_seq == 0
             result = {
                 "run": i + 1,
                 "total_s": total,

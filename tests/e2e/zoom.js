@@ -4,7 +4,7 @@ async function benchmark() {
     new Promise((resolve) => requestAnimationFrame(() => resolve(performance.now())))
   const deadline = performance.now() + 120000
   let model
-  while (!model?.ready || model.tile_requests === 0) {
+  while (!model?.ready || model.request_seq === 0) {
     if (model?.error || performance.now() > deadline)
       throw Error(model?.error || "VennDiff did not become ready")
     await frame()
@@ -35,7 +35,9 @@ async function benchmark() {
   const draw = view.draw
   view.draw = function () {
     required = available = 0
+    const started = performance.now()
     draw.call(this)
+    const paint_ms = performance.now() - started
     if (current) {
       const matches =
         Math.abs(range.start - current.start) < 1e-5 && Math.abs(range.end - current.end) < 1e-5
@@ -45,14 +47,14 @@ async function benchmark() {
           matches &&
           required > 0 &&
           available === required &&
-          model.current_lod === view.choose_factor(model.range_factors),
+          view.selected_range_factor === view.choose_factor(model.range_factors),
         delay: performance.now() - current.time,
         start: range.start,
         end: range.end,
         required,
         available,
-        paint_ms: model.last_paint_ms,
-        lod: model.current_lod,
+        paint_ms,
+        lod: view.selected_range_factor,
       })
     }
   }

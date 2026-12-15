@@ -135,15 +135,6 @@ class VennTimeSeriesRenderer(Renderer):
     data_cache_bytes = Int(default=64 * 1024 * 1024)
     ready = Bool(default=False, help="All exact visible pages have been painted")
     error = String(default="", help="Actionable renderer or protocol failure")
-    composition_mode = String(
-        default="pending",
-        help="Active client composition path",
-    )
-    current_lod = Int(default=1)
-    cpu_cache_bytes = Int(default=0)
-    gpu_cache_bytes = Int(default=0)
-    cache_hits = Int(default=0)
-    cache_misses = Int(default=0)
     requested_tiles = List(
         Tuple(String, Int, Int, Int),
         default=[],
@@ -168,10 +159,6 @@ class VennTimeSeriesRenderer(Renderer):
     channel_tile_size = Int(default=1)
     venn_visible = Bool(default=True)
     lines_visible = Bool(default=True)
-    shader_compilations = Int(default=0)
-    tile_requests = Int(default=0)
-    last_tile_latency_ms = Float(default=0)
-    last_paint_ms = Float(default=0)
 
     def __init__(self, *, manifest: VennManifest | None = None, **kwargs) -> None:
         kwargs.setdefault("epoch_batch_source", ColumnDataSource(data={"payload": []}))
@@ -358,7 +345,6 @@ class TileCoordinator:
 
     def _request(self, _attr: str, _old: int, seq: int) -> None:
         requests = tuple(tuple(item) for item in self.renderer.requested_tiles)
-        self.renderer.tile_requests += len(requests)
         future = self._executor.submit(self._load, seq, requests)
         future.add_done_callback(
             lambda completed, request_seq=seq, requested=requests: self._loaded(

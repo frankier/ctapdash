@@ -16,7 +16,7 @@ def state(page):
         const renderer = models.find(m => m.type === 'venn_ts.renderer.VennTimeSeriesRenderer' && Bokeh.index.find_one(m) != null);
         const plot = models.find(m => m.name === 'comparison-plot' && Bokeh.index.find_one(m) != null);
         return {{ready: renderer?.ready, error: renderer?.error,
-            version: renderer?.dataset_version, id: renderer?.id, revisions: renderer?.segment_revisions, requests: renderer?.tile_requests, count: renderer?.sample_count,
+            version: renderer?.dataset_version, id: renderer?.id, revisions: renderer?.segment_revisions, requests: renderer?.request_seq, count: renderer?.sample_count,
             starts: renderer?.segment_starts, counts: renderer?.segment_counts,
             pagers: JSON.parse(renderer?.epoch_pagers ?? '[]'),
             range: plot ? [plot.x_range.start, plot.x_range.end] : null,
@@ -230,7 +230,7 @@ def test_coarse_tiles_follow_original_grid_across_compacted_segments(
     }}""")
     page.wait_for_function(f"""() => {{
         const m = {MODELS}.find(m => m.type === 'venn_ts.renderer.VennTimeSeriesRenderer' && Bokeh.index.find_one(m) != null);
-        return m?.ready && !m.error && m.current_lod === 64;
+        return m?.ready && !m.error && Bokeh.index.find_one(m).selected_range_factor === 64;
     }}""")
     metadata = page.evaluate(f"""() => {{
         const m = {MODELS}.find(m => m.type === 'venn_ts.renderer.VennTimeSeriesRenderer' && Bokeh.index.find_one(m) != null);
