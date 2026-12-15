@@ -12,6 +12,7 @@ dependencies = [
     "natsort>=8.4.0",
     "pillow>=12.0",
     "platformdirs>=4.12.1",
+    "pywebview; sys_platform != 'linux'",
     "scipy>=1.17.1",
     "starlette>=1.0.0",
     "starlette-htmx>=0.1.1",
@@ -51,3 +52,9 @@ testpaths = ["tests"]
 [tool.uv.sources]
 workingtitle = { git = "https://github.com/frankier/workingtitle.git" }
 ctapinputs = { git = "https://github.com/frankier/ctapinputs.git" }
+# Enable HTML element fullscreen until https://github.com/r0x0r/pywebview/pull/1944 ships.
+pywebview = { git = "https://github.com/frankier/pywebview.git", rev = "2b8bc85c4e19f142d823993e9408c0ac06c6dcde" }
+
+[tool.uv.extra-build-variables]
+# The fork lacks release tags, so setuptools-scm otherwise reports 0.x.
+pywebview = { SETUPTOOLS_SCM_PRETEND_VERSION_FOR_PYWEBVIEW = "6.2.1+g2b8bc85" }
