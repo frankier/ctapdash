@@ -16,21 +16,36 @@ if (!window.gl) {
 }
 const trace = []
 const pixel = new Uint8Array(4)
-for (let i = 0; i < n; i++) {
-  const t0 = performance.now()
-  gl.clearColor((i + 1) / 8, 0, 0, 1)
-  gl.clear(gl.COLOR_BUFFER_BIT)
-  gl.finish()
-  const t1 = performance.now()
-  if (mode === "warm" || mode === "readSource")
-    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel)
-  const t2 = performance.now()
-  if (mode !== "warm") ctx.drawImage(src, 0, 0, 958, 584, 0, 0, 958, 584)
-  const t3 = performance.now()
-  if (mode === "readDest") pixel.set(ctx.getImageData(0, 0, 1, 1).data)
-  gl.finish()
-  const t4 = performance.now()
-  trace.push([t1 - t0, t2 - t1, t3 - t2, t4 - t3, pixel[0], gl.isContextLost()])
-  if (gl.isContextLost() || t4 - t0 > 4000) break
+
+try {
+  if (mode === "prime") {
+    ctx.fillStyle = "red"
+    ctx.fillRect(0, 0, 3, 3)
+    trace.push(["prime", ctx.getImageData(0, 0, 1, 1).data[0]])
+  }
+  const spare = canvas(),
+    ctx2 = spare.getContext("2d")
+  for (let i = 0; i < n; i++) {
+    const t0 = performance.now()
+    if (mode === "plain") {
+      ctx2.fillStyle = "rgb(" + i * 25 + ",0,0)"
+      ctx2.fillRect(0, 0, 958, 584)
+    } else if (i === 0 || mode !== "static") {
+      gl.clearColor((i + 1) / 8, 0, 0, 1)
+      gl.clear(gl.COLOR_BUFFER_BIT)
+      gl.finish()
+    }
+    const t1 = performance.now()
+    const target = mode === "newDest" ? canvas().getContext("2d") : ctx
+    target.drawImage(mode === "plain" ? spare : src, 0, 0, 958, 584, 0, 0, 958, 584)
+    const t2 = performance.now()
+    if (mode === "plain" || mode === "readDest") pixel.set(target.getImageData(0, 0, 1, 1).data)
+    gl.finish()
+    const t3 = performance.now()
+    trace.push([t1 - t0, t2 - t1, t3 - t2, pixel[0], gl.isContextLost()])
+    if (gl.isContextLost() || t3 - t0 > 4000) break
+  }
+} catch (e) {
+  trace.push(String(e), e.stack)
 }
 return trace

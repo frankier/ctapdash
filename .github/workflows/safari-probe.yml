@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        modes: ["cold,readDest,readSource,hot", "hot,readSource,readDest,cold"]
+        modes: ["direct,static,newDest,prime,plain,readDest"]
     env:
       MODES: ${{ matrix.modes }}
     runs-on: macos-latest
