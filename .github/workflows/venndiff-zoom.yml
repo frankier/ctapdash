@@ -32,9 +32,6 @@ jobs:
 
       - run: uv sync --locked --group test --group benchmark
       - run: uv run --no-sync python -m ctapdash.build
-      - name: Enable Safari automation
-        if: matrix.browser == 'safari'
-        run: sudo safaridriver --enable
 
       - name: Measure zoom smoothness
         shell: bash
@@ -44,6 +41,12 @@ jobs:
           runner=()
           if [[ "$ZOOM_BROWSER" == firefox ]]; then
             runner=(xvfb-run -a)
+          elif [[ "$ZOOM_BROWSER" == safari ]]; then
+            sudo safaridriver --enable
+            # On three-core Macs, Safari 27.2 can try to open IOSurface from
+            # sandboxed WebContent and lose WebGL on canvas copies (see #55).
+            defaults write -g WebKit2GPUProcessForDOMRendering -bool true
+            trap 'defaults delete -g WebKit2GPUProcessForDOMRendering' EXIT
           fi
           "${runner[@]}" uv run --no-sync python -m pytest -qs tests/e2e/benchmark_zoom.py
 
