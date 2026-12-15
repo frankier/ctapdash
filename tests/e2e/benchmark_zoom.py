@@ -44,9 +44,13 @@ def summarize(steps, period):
 
 
 @pytest.mark.parametrize("dashboard_url", ["zoom"], indirect=True)
-@pytest.mark.parametrize("trial", ["normal1", "skip1", "skip2", "normal2"])
+@pytest.mark.parametrize(
+    "trial", ["normal1", "skip1", "skip2", "normal2", "nofallback1", "nofallback2"]
+)
 def test_zoom(dashboard_url, trial):
     variant = os.environ["VARIANT"]
+    if variant == "main" and trial.startswith("nofallback"):
+        pytest.skip()
     name = os.environ.get("ZOOM_BROWSER", "chrome")
     with browser(name) as driver:
         driver.set_window_size(1280, 900)
@@ -70,6 +74,14 @@ def test_zoom(dashboard_url, trial):
   const initialSeq = model.request_seq
   const idle = []
 """.replace("NORMAL", "false" if trial.startswith("skip") else "true")
+        if trial.startswith("nofallback"):
+            probe += """
+  const visible = view.visible_ranges
+  view.visible_ranges = function* () {
+    for (const item of visible.call(this))
+      if (item[1].factor === this.selected_range_factor) yield item
+  }
+"""
         script = script.replace("const idle = []", probe).replace(
             "return {idle, scenarios",
             "return {calls, vertices, gpu, requests: model.request_seq - initialSeq, idle, scenarios",
