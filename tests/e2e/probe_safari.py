@@ -1,25 +1,23 @@
-"""Isolate the viewer shader from Bokeh, the dataset and tile handling."""
-
-from pathlib import Path
-
+import time
 from selenium import webdriver
 
 
-def test_shader():
-    source = Path("src/venn_ts/vennrender.ts").read_text()
-    shaders = [
-        source.split(f"const {stage}_source = `")[1].split("`")[0]
-        for stage in ("vertex", "fragment")
-    ]
-    with webdriver.Safari() as safari:
-        safari.set_script_timeout(180)
-        safari.get("about:blank")
-        for bound in [16, 2048]:
-            print(
-                "Isolated shader",
-                bound,
-                safari.execute_script(
-                    Path(__file__).with_name("probe.js").read_text(), *shaders, bound
-                ),
-                flush=True,
+def test_shader(dashboard_url):
+    for mode in ["skip", "short", "full"]:
+        with webdriver.Safari() as safari:
+            safari.set_window_size(1280, 900)
+            safari.get(
+                dashboard_url
+                + "/participant/venn-time-series?source=dummy&participant=1001P_dummy_intake#"
+                + mode
             )
+            for _ in range(40):
+                time.sleep(1)
+                result = safari.execute_script("""
+                const m = window.Bokeh?.documents?.flatMap(d => [...d.all_models])
+                  .find(m => m.type === "venn_ts.renderer.VennTimeSeriesRenderer")
+                return {trace:window.trace, draws, lost, error:m?.error, ready:m?.ready}
+                """)
+                if result.get("error") or result.get("lost") or result["draws"] > 0:
+                    break
+            print("Experiment", mode, result, flush=True)

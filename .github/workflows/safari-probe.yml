@@ -22,4 +22,4 @@ jobs:
       - if: always()
         run: |
           ls -1 ~/Library/Logs/DiagnosticReports | head -40
-          log show --last 5m --style compact --predicate 'process == "com.apple.WebKit.GPU" OR process == "MTLCompilerService"' | tail -40
+          /usr/bin/log show --last 5m --style compact --predicate 'process == "com.apple.WebKit.GPU" OR process == "MTLCompilerService"' | grep -Ei "error|fault|timeout|hang|fail|crash|timed out" | tail -40 || true
