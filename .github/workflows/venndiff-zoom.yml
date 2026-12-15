@@ -25,6 +25,8 @@ jobs:
             browser: safari
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 4
       - uses: astral-sh/setup-uv@v6
         with:
           python-version: "3.14"
@@ -48,7 +50,14 @@ jobs:
             defaults write -g WebKit2GPUProcessForDOMRendering -bool true
             trap 'defaults delete -g WebKit2GPUProcessForDOMRendering' EXIT
           fi
-          "${runner[@]}" uv run --no-sync python -m pytest -qs tests/e2e/benchmark_zoom.py
+          for variant in pr main; do
+            if [[ "$variant" == main ]]; then
+              git restore --source=59c3231de54bcf2e0b4255dad86a43db74ddf1b7 -- src/venn_ts/vennrender.ts src/venn_ts/plot.py tests/e2e/zoom.js
+              uv run --no-sync python -m ctapdash.build
+            fi
+            export VARIANT="$variant"
+            "${runner[@]}" uv run --no-sync python -m pytest -qs tests/e2e/benchmark_zoom.py
+          done
 
       - uses: actions/upload-artifact@v4
         with:

@@ -44,7 +44,9 @@ def summarize(steps, period):
 
 
 @pytest.mark.parametrize("dashboard_url", ["zoom"], indirect=True)
-def test_zoom(dashboard_url):
+@pytest.mark.parametrize("trial", ["normal1", "skip1", "skip2", "normal2"])
+def test_zoom(dashboard_url, trial):
+    variant = os.environ["VARIANT"]
     name = os.environ.get("ZOOM_BROWSER", "chrome")
     with browser(name) as driver:
         driver.set_window_size(1280, 900)
@@ -53,9 +55,27 @@ def test_zoom(dashboard_url):
             dashboard_url
             + "/participant/venn-time-series?source=dummy&participant=1001P_dummy_intake"
         )
-        result = driver.execute_async_script(
-            Path(__file__).with_name("zoom.js").read_text()
+        script = Path(__file__).with_name("zoom.js").read_text()
+        probe = """
+  const gl = view.get_resources().gl
+  const debug = gl.getExtension("WEBGL_debug_renderer_info")
+  const gpu = debug ? gl.getParameter(debug.UNMASKED_RENDERER_WEBGL) : "unknown"
+  const original = gl.drawArrays.bind(gl)
+  let calls = 0, vertices = 0
+  gl.drawArrays = (mode, first, count) => {
+    calls++
+    vertices += count
+    if (NORMAL) original(mode, first, count)
+  }
+  const initialSeq = model.request_seq
+  const idle = []
+""".replace("NORMAL", "false" if trial.startswith("skip") else "true")
+        script = script.replace("const idle = []", probe).replace(
+            "return {idle, scenarios",
+            "return {calls, vertices, gpu, requests: model.request_seq - initialSeq, idle, scenarios",
         )
+        result = driver.execute_async_script(script)
+        assert result["calls"] > 0
         assert "error" not in result, result.get("error")
         result["browser"] = name
         result["version"] = driver.capabilities["browserVersion"]
@@ -63,7 +83,7 @@ def test_zoom(dashboard_url):
     summary = result["summary"] = {
         label: summarize(steps, period) for label, steps in result["scenarios"].items()
     }
-    output = Path("profiles") / f"zoom-{name}.json"
+    output = Path("profiles") / f"zoom-{name}-{variant}-{trial}.json"
     output.parent.mkdir(exist_ok=True)
     output.write_text(json.dumps(result, indent=2))
     columns = next(iter(summary.values())).keys()
