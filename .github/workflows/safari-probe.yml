@@ -6,12 +6,6 @@ permissions:
   contents: read
 jobs:
   probe:
-    strategy:
-      fail-fast: false
-      matrix:
-        modes: ["2d,small,resize,reset,direct", "2d,direct,resize,small"]
-    env:
-      MODES: ${{ matrix.modes }}
     runs-on: macos-latest
     timeout-minutes: 15
     steps:
@@ -24,7 +18,7 @@ jobs:
       - uses: astral-sh/setup-uv@v6
         with:
           python-version: "3.14"
-      - run: uv run --isolated --no-project --with selenium==4.55.0 --with pytest python -m pytest --noconftest -qs tests/e2e/probe_safari.py
+      - run: uv run --isolated --no-project --with selenium==4.55.0 --with pillow --with pytest python -m pytest --noconftest -qs tests/e2e/probe_safari.py
       - if: always()
         run: |
-          /usr/bin/log show --last 10m --style compact --predicate 'process CONTAINS "WebKit" OR process == "Safari"' | grep -Ei "RemoteImageBuffer|RemoteGraphicsContext|RemoteRenderingBackend|ImageBuffer|IOSurface|CGBitmap|CGContext|failed to create|flushcontext|DrawingBuffer|GPUProcessProxy::didBecome" | cut -c 1-400 | tail -100 || true
+          /usr/bin/log show --last 10m --style compact --predicate 'process CONTAINS "WebKit" OR process == "Safari"' | grep -Ei "RemoteImageBuffer|RemoteGraphicsContext|RemoteRenderingBackend|ImageBuffer|IOSurface|CGBitmap|CGContext|failed to create|flushcontext|DrawingBuffer|GPUProcessProxy::didBecome" | cut -c 1-400 | head -60 || true

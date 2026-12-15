@@ -1,55 +1,71 @@
-"""Isolate repeated canvas copies and sample the local runner GPU process on stalls."""
+"""Capture canvas readback before any WebGL activity, then check the display itself."""
 
-import os
-import pytest
-from concurrent.futures import ThreadPoolExecutor
 import subprocess
-import threading
 import time
 from pathlib import Path
+from io import BytesIO
 
+from PIL import Image
 from selenium import webdriver
 
-SCRIPT = Path("tests/e2e/focus.js").read_text()
+
+def diagnostics():
+    subprocess.run(
+        [
+            "/usr/bin/log",
+            "show",
+            "--last",
+            "2m",
+            "--style",
+            "compact",
+            "--predicate",
+            """(process CONTAINS "WebKit" OR process == "Safari" OR process == "kernel" OR process == "sandboxd") AND
+        (eventMessage CONTAINS[c] "IOSurface" OR eventMessage CONTAINS[c] "ImageBuffer" OR eventMessage CONTAINS[c] "GraphicsContext" OR
+        eventMessage CONTAINS[c] "RenderingBackend" OR eventMessage CONTAINS[c] "CGContext" OR eventMessage CONTAINS[c] "GPUProcessProxy::didBecome" OR eventMessage CONTAINS[c] "accelerat")""",
+        ],
+        check=False,
+    )
 
 
-def gpu():
-    return subprocess.getoutput("pgrep -f '^.*/com.apple.WebKit.GPU$'").split()
-
-
-def sample_one(pid):
-    out = Path(f"web-{pid}.txt")
-    subprocess.run(["sample", pid, "1", "10", "-file", str(out)], timeout=9)
-    if out.exists():
-        main = out.read_text(errors="replace").split("Call graph:")[-1].split("Thread_")
-        if len(main) > 1:
-            print("STACK", pid, main[1][:6500], flush=True)
-
-
-def sample():
-    pids = subprocess.getoutput("pgrep -f '^.*/com.apple.WebKit.WebContent$'").split()
-    print("PROBE content", pids, flush=True)
-    with ThreadPoolExecutor() as pool:
-        list(pool.map(sample_one, pids))
-
-
-@pytest.mark.parametrize("mode", os.environ["MODES"].split(","))
-def test_copies(mode):
+def test_storage():
     with webdriver.Safari() as browser:
         browser.get("about:blank")
-        timer = threading.Timer(3, sample)
-        timer.start()
-        try:
-            trace = browser.execute_script(SCRIPT, mode, 5)
-        finally:
-            timer.cancel()
-            timer.join()
+        print(
+            "PROBE storage",
+            browser.execute_script("""
+        document.body.style="margin:0;background:blue"
+        const result=[]
+        for(const frequent of [false,true]){
+          const c=document.createElement("canvas")
+          c.width=c.height=128
+          document.body.appendChild(c)
+          const ctx=c.getContext("2d",{willReadFrequently:frequent})
+          ctx.fillStyle="red"
+          ctx.fillRect(0,0,128,128)
+          try {result.push(ctx.getImageData(0,0,1,1).data[0])}catch(e){result.push(String(e))}
+        }
+        return [innerWidth,innerHeight,result]
+        """),
+            flush=True,
+        )
+        time.sleep(1)
+        image = Image.open(BytesIO(browser.get_screenshot_as_png()))
+        print(
+            "PROBE visible",
+            image.size,
+            [image.getpixel((x, 50)) for x in (50, 180, 300)],
+            flush=True,
+        )
+        diagnostics()
+        print("PROBE starting copies", flush=True)
+        print(
+            "PROBE copies",
+            browser.execute_script(Path("tests/e2e/focus.js").read_text(), "direct", 3),
+            flush=True,
+        )
         time.sleep(1)
         print(
-            "PROBE result",
-            mode,
-            trace,
-            browser.execute_script("return [window.lost, window.gl?.isContextLost()]"),
-            gpu(),
+            "PROBE lost",
+            browser.execute_script("return [lost,gl.isContextLost()]"),
             flush=True,
         )
