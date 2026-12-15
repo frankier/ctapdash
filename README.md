@@ -155,3 +155,41 @@ a design without the original recordings. Planned branches with missing output
 directories still show their configured calls. You can also configure an
 individual analysis directory directly. Runs without a manifest use directory
 and log discovery.
+
+### VennDiff zoom benchmark
+
+In GitHub Actions, choose **VennDiff zoom benchmark → Run workflow**. The
+manual workflow runs Firefox and Chrome on Linux, Edge on Windows and Safari
+on macOS. Each job writes a summary table and uploads a JSON trace with the
+browser version, viewport, idle intervals, zoom targets and renderer paints.
+
+To run locally with Chrome installed, use
+
+```bash
+ZOOM_BROWSER=chrome uv run --locked --group test --group benchmark python -m pytest -qs tests/e2e/benchmark_zoom.py
+```
+
+The trace goes to `profiles/zoom-chrome.json`. Other choices are `edge`,
+`firefox` (requires a display or `xvfb-run`) and `safari` (enable Remote
+Automation). Selenium manages the browser drivers.
+
+The benchmark moves the time scrollbar once per animation frame on a seeded
+16-channel, ten-minute recording. It zooms into the center down to the
+minimum span, returns to the overview, then rapidly reverses direction around
+the 80% mark. These scenarios share the viewer's tile cache.
+
+- **Painted** counts targets with a matching Venn layer paint before the next
+  update. **Complete** also requires every visible tile at the requested
+  resolution. The final target gets up to 30 seconds to finish.
+- **Lag** measures time to the first matching paint for painted targets.
+  **Longest update gap** includes skipped targets. **Final complete** measures
+  time from the last input to its first complete paint.
+- **Frame** and **Worst** report the 95th percentile and maximum animation
+  frame interval during input. **Jitter** measures absolute changes between
+  consecutive intervals. **Est. dropped** sums missed refreshes by rounding
+  each interval to the nearest multiple of the median of 60 idle intervals.
+
+Paint timing ends when the renderer submits its WebGL work. These metrics
+cannot verify physical display presentation. Compare repeated runs on the
+same browser and runner type. CI checks that the viewer finishes each zoom
+and reports the timings without enforcing performance thresholds.

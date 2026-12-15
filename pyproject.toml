@@ -30,6 +30,9 @@ ctapdash = "ctapdash.cli:main"
 ctapdash-warm = "ctapdash.warm:main"
 
 [dependency-groups]
+benchmark = [
+    "selenium>=4.55.0",
+]
 test = [
     "pytest>=8",
     "pytest-playwright>=0.7",
