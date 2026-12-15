@@ -15,6 +15,27 @@ async function benchmark() {
   const view = Bokeh.index.find_one(model)
   const slider = [...model.document.all_models].find((m) => m.name === "horizontal-range-scrollbar")
   const range = view.coordinates.x_source
+  const matchesTarget = ({start, end}) =>
+    Math.abs(range.start - start) < 1e-5 && Math.abs(range.end - end) < 1e-5
+
+  // The slider applies its range asynchronously. Let the range change queue
+  // the renderer's frame before we queue the next input, without awaiting a draw.
+  async function applyTarget(target) {
+    const {start, end} = target
+    if (range.start === start && range.end === end) throw Error("Zoom target did not change")
+    const {promise, resolve, reject} = Promise.withResolvers()
+    const timeout = setTimeout(() => reject(Error("Timed out applying zoom target")), 5000)
+    range.change.connect(resolve)
+    try {
+      slider.value = [start, end]
+      await promise
+      if (!matchesTarget(target)) throw Error("Slider did not apply the requested zoom range")
+    } finally {
+      clearTimeout(timeout)
+      range.change.disconnect(resolve)
+    }
+  }
+
   const idle = []
   let previous = await frame()
   for (let i = 0; i < 60; i++) {
@@ -39,8 +60,7 @@ async function benchmark() {
     draw.call(this)
     const paint_ms = performance.now() - started
     if (current) {
-      const matches =
-        Math.abs(range.start - current.start) < 1e-5 && Math.abs(range.end - current.end) < 1e-5
+      const matches = matchesTarget(current)
       current.paints.push({
         matches,
         complete:
@@ -69,7 +89,7 @@ async function benchmark() {
       const start = slider.start + anchor * (width - span)
       current = {time, start, end: start + span, paints: []}
       steps.push(current)
-      slider.value = [start, start + span]
+      await applyTarget(current)
       time = await frame()
       current.frame_ms = time - current.time
       if (model.error) throw Error(model.error)
