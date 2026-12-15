@@ -4,7 +4,7 @@
 
 {% macro output_status(present) %}
     {% set label = "Output directory present" if present else "Output directory missing" %}
-    <svg role="img" aria-label="{{ label }}" width="38" height="22" viewBox="0 0 38 22"
+    <svg role="img" aria-label="{{ label }}" width="27" height="22" viewBox="0 0 27 22"
          class="inline-block align-middle" fill="none" stroke-linecap="round" stroke-linejoin="round">
         <title>{{ label }}</title>
         <g stroke="#94a3b8" stroke-width="1.3">
@@ -13,11 +13,9 @@
             <path d="M1 18h3l2 2 2 -5 2 4 2 -2 2 1h3l2 -2 2 4 2 -3 2 1h1"/>
         </g>
         {% if present %}
-            <circle cx="27" cy="11" r="10.5" fill="#dcfce7"/>
-            <path d="m20.6 11.2 4.2 4.2 8.1 -8.7" stroke="#15803d" stroke-width="2.8"/>
+            <path d="M7.4 11.2l4.2 4.2 8.1 -8.7" stroke="#15803d" stroke-width="2.8"/>
         {% else %}
-            <circle cx="27" cy="11" r="10.5" fill="#fee2e2"/>
-            <path d="M22.4 6.4l9.2 9.2m0 -9.2 -9.2 9.2" stroke="#b91c1c" stroke-width="2.8"/>
+            <path d="M8.9 6.4l9.2 9.2m0 -9.2 -9.2 9.2" stroke="#b91c1c" stroke-width="2.8"/>
         {% endif %}
     </svg>
 {% endmacro %}
