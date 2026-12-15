@@ -8,6 +8,7 @@ from playwright.sync_api import expect
 
 PARTICIPANT = "1003P_epochs_intake"
 MODELS = "Bokeh.documents.flatMap(d => [...d.all_models])"
+RENDERER = f"{MODELS}.find(m => m.type === 'venn_ts.renderer.VennTimeSeriesRenderer' && Bokeh.index.find_one(m))"
 
 
 def state(page):
@@ -560,12 +561,11 @@ def test_event_gutter_inspection_filters_and_epoch_selection(page, dashboard_url
 
 def test_zoom_uses_cached_ranges_until_replacement_arrives(page, dashboard_url):
     open_viewer(page, dashboard_url)
-    renderer = f"{MODELS}.find(m => m.type === 'venn_ts.renderer.VennTimeSeriesRenderer' && Bokeh.index.find_one(m))"
 
     def wait_for_level(factor):
         page.wait_for_function(
             f"""factor => {{
-                const m = {renderer};
+                const m = {RENDERER};
                 const ranges = [...Bokeh.index.find_one(m).visible_ranges()];
                 return m.ready && !m.error && ranges.length > 0 &&
                     ranges.every(([, tile]) => tile.factor === factor);
@@ -575,14 +575,14 @@ def test_zoom_uses_cached_ranges_until_replacement_arrives(page, dashboard_url):
 
     # Fit several fine pages inside one coarse page.
     page.evaluate(f"""() => {{
-        const m = {renderer};
+        const m = {RENDERER};
         m.page_size = 128;
         Bokeh.index.find_one(m).plan_requests();
     }}""")
     wait_for_level(1)
     # Inspect before the server can supply the requested level.
     assert page.evaluate(f"""() => {{
-        const m = {renderer};
+        const m = {RENDERER};
         const view = Bokeh.index.find_one(m);
         const before = [...view.visible_ranges()];
         m.range_factors = [64];
@@ -595,7 +595,7 @@ def test_zoom_uses_cached_ranges_until_replacement_arrives(page, dashboard_url):
     # On the way back, only one fine page is missing. The coarse tile
     # must not show through transparent pixels in either neighbor.
     bounds = page.evaluate(f"""() => {{
-        const m = {renderer};
+        const m = {RENDERER};
         const view = Bokeh.index.find_one(m);
         view.epoch_tiles.delete(view.tile_key("venn", 1, 1, 0));
         m.range_factors = [1];
@@ -606,3 +606,23 @@ def test_zoom_uses_cached_ranges_until_replacement_arrives(page, dashboard_url):
     assert len(bounds) == 1
     assert bounds[0] == pytest.approx([1.28, 2.56])
     wait_for_level(1)
+
+
+def test_zoom_waits_for_visible_tiles_before_prefetch(page, dashboard_url):
+    open_viewer(page, dashboard_url)
+    # Force three uncached pages with only the middle one visible.
+    pages = page.evaluate(f"""() => {{
+        const m = {RENDERER};
+        const view = Bokeh.index.find_one(m);
+        m.page_size = 128;
+        m.lines_visible = false;
+        view.coordinates.x_source.setv({{start: 1.4, end: 2}});
+        view.plan_requests();
+        const seq = m.request_seq;
+        const first = m.requested_tiles.map(t => t[2]);
+        view.plan_requests();
+        return [first, m.request_seq - seq, m.ready];
+    }}""")
+    assert pages == [[1], 0, False]
+    ready(page)
+    assert page.evaluate(f"() => {RENDERER}.requested_tiles.map(t => t[2])") == [0, 2]
