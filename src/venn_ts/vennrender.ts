@@ -267,7 +267,7 @@ export class VennTimeSeriesRendererView extends RendererView {
     private frame_request: number | null = null
     private use_counter = 0
     private settle_timer: number | null = null
-    private displayed = {factor: 1, pages: [] as number[]}
+    private last_complete_level = {factor: 1, pages: [] as number[]}
     private selected_range_factor = 1
     private selected_line_factor = 1
     private context_canvas: HTMLCanvasElement | null = null
@@ -1355,7 +1355,7 @@ export class VennTimeSeriesRendererView extends RendererView {
                 complete = false
                 // Fill only the missing page from the last complete level.
                 // Clipping prevents stale extrema showing through transparent pixels.
-                const {factor: old, pages: previous_pages} = this.displayed
+                const {factor: old, pages: previous_pages} = this.last_complete_level
                 if (old == factor) continue
                 const start = this.model.time_start + page * factor * span
                 const end = start + factor * span
@@ -1372,7 +1372,7 @@ export class VennTimeSeriesRendererView extends RendererView {
                 }
             }
         }
-        if (complete) this.displayed = {factor, pages}
+        if (complete) this.last_complete_level = {factor, pages}
     }
 
     protected override _paint(ctx: Context2d): void {
