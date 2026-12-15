@@ -6,6 +6,12 @@ permissions:
   contents: read
 jobs:
   probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        modes: ["default,wait,activate", "activate,finder,default"]
+    env:
+      MODES: ${{ matrix.modes }}
     runs-on: macos-latest
     timeout-minutes: 15
     steps:
@@ -22,7 +28,7 @@ jobs:
           swiftc tests/e2e/monitor.swift -o monitor
           ./monitor > front.log &
           while true; do
-            echo "$(date -u +%T) $(sysctl -n kern.memorystatus_vm_pressure_level) $(pgrep -f '^.*/com.apple.WebKit.GPU$' || true)"
+            echo "$(date -u +%T) $(sysctl -n kern.memorystatus_vm_pressure_level) $(pgrep -f '^.*/com.apple.WebKit.GPU$' | paste -sd ',' - || true)"
             sleep 1
           done > pressure.log &
           uv run --no-sync python -m pytest -qs tests/e2e/probe_safari.py
@@ -30,4 +36,4 @@ jobs:
         run: |
           cat front.log
           awk '$2!=a || $3!=b {print; a=$2; b=$3}' pressure.log
-          /usr/bin/log show --last 12m --style compact --predicate 'process CONTAINS "WebKit" OR process == "Safari" OR process == "runningboardd"' | grep -Ei "unresponsive|watchdog|timed out|jetsam|memory pressure|GPUProcess.*(exit|terminat)|timeout.*GPU" | tail -40 || true
+          /usr/bin/log show --last 12m --style compact --predicate 'process CONTAINS "WebKit" OR process == "Safari" OR process == "runningboardd"' | grep -Ei "unresponsive|watchdog|timed out|memory pressure|GPUProcess.*(exit|terminat)|timeout.*GPU" | tail -40 || true

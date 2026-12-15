@@ -7,5 +7,5 @@ while true {
         fflush(stdout)
         last = name
     }
-    Thread.sleep(forTimeInterval: 0.25)
+    RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.25))
 }
