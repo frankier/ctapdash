@@ -575,7 +575,16 @@ export class VennTimeSeriesRendererView extends RendererView {
     private plan_requests(): void {
         this.selected_range_factor = this.choose_factor(this.model.range_factors)
         this.selected_line_factor = this.choose_factor(this.model.line_factors)
-        const channel_pages = this.visible_channel_pages(1)
+        if (this.in_flight.size >= 16) return
+        // Responses arrive in order. Keep speculative work out of the queue
+        // until all visible pages at the requested resolution have arrived.
+        if (this.request_pages(0)) return
+        if (this.model.prefetch_pages > 0 && this.request_pages(this.model.prefetch_pages)) return
+        this.model.ready = this.in_flight.size == 0
+    }
+
+    private request_pages(prefetch: number): boolean {
+        const channel_pages = this.visible_channel_pages(prefetch)
         const candidates: [string, number, number, number][] = []
         let missing = false
         for (const [layer, enabled, factor] of [
@@ -583,7 +592,7 @@ export class VennTimeSeriesRendererView extends RendererView {
             ["lines", this.model.lines_visible, this.selected_line_factor],
         ] as [string, boolean, number][]) {
             if (!enabled) continue
-            for (const x_page of this.visible_x_pages(layer, factor, 1))
+            for (const x_page of this.visible_x_pages(layer, factor, prefetch))
                 for (const channel_page of channel_pages) {
                     if (this.has_tile(layer, factor, x_page, channel_page)) continue
                     missing = true
@@ -603,16 +612,13 @@ export class VennTimeSeriesRendererView extends RendererView {
             const layer_order = (a[0] == "venn" ? 0 : 1) - (b[0] == "venn" ? 0 : 1)
             return layer_order
         })
-        if (this.in_flight.size >= 16) return
         const batch = candidates.slice(0, Math.min(8, 16 - this.in_flight.size))
-        if (batch.length == 0) {
-            this.model.ready = this.in_flight.size == 0 && !missing
-            return
-        }
+        if (missing) this.model.ready = false
+        if (batch.length == 0) return missing
         for (const tile of batch) this.in_flight.add(this.tile_key(...tile))
-        this.model.ready = false
         this.model.requested_tiles = batch
         this.model.request_seq += 1
+        return true
     }
 
     private consume_response(): void {
