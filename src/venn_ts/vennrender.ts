@@ -270,6 +270,7 @@ export class VennTimeSeriesRendererView extends RendererView {
     private in_flight = new Set<string>()
     private frame_request: number | null = null
     private use_counter = 0
+    private last_complete_level = {factor: 1, pages: [] as number[]}
     private selected_range_factor = 1
     private selected_line_factor = 1
     private lost = false
@@ -1298,6 +1299,44 @@ export class VennTimeSeriesRendererView extends RendererView {
         this.update_pagers()
     }
 
+    private *visible_ranges(): Generator<[string, RangeTile, number, number]> {
+        const factor = this.selected_range_factor
+        const pages = this.visible_x_pages("venn", factor)
+        const channels = this.visible_channel_pages()
+        const span = this.model.page_size * this.model.sample_interval
+        let complete = true
+        for (const channel of channels) {
+            for (const page of pages) {
+                if (this.has_tile("venn", factor, page, channel)) {
+                    for (const [key, tile] of this.range_parts(
+                        this.tile_key("venn", factor, page, channel),
+                    ))
+                        yield [key, tile, tile.clip_start, tile.clip_end]
+                    continue
+                }
+                complete = false
+                // Fill only the missing page from the last complete level.
+                // Clipping prevents stale extrema showing through transparent pixels.
+                const {factor: old, pages: previous_pages} = this.last_complete_level
+                if (old == factor) continue
+                const start = this.model.time_start + page * factor * span
+                const end = start + factor * span
+                const first = Math.floor((page * factor) / old)
+                const stop = Math.ceil(((page + 1) * factor) / old)
+                for (const i of previous_pages) {
+                    if (i < first || i >= stop) continue
+                    const previous = this.tile_key("venn", old, i, channel)
+                    for (const [key, tile] of this.range_parts(previous)) {
+                        const left = Math.max(start, tile.clip_start)
+                        const right = Math.min(end, tile.clip_end)
+                        if (right > left) yield [key, tile, left, right]
+                    }
+                }
+            }
+        }
+        if (complete) this.last_complete_level = {factor, pages}
+    }
+
     private draw(): void {
         const {surface} = this
         surface.hidden = this.lost || !this.displayed || !this.model.venn_visible
@@ -1350,78 +1389,65 @@ export class VennTimeSeriesRendererView extends RendererView {
             )
             uniform1i("u_hull_visible", this.model.hull_visible ? 1 : 0)
             uniform1i("u_ranges_c", 3)
-            const xpages = this.visible_x_pages("venn", this.selected_range_factor),
-                cpages = this.visible_channel_pages()
-            for (const channel_page of cpages)
-                for (const x_page of xpages) {
-                    const key = this.tile_key(
-                        "venn",
-                        this.selected_range_factor,
-                        x_page,
-                        channel_page,
+            for (const [draw_key, tile, x0, x1] of this.visible_ranges()) {
+                tile.used = ++this.use_counter
+                const gpu = this.upload_tile(draw_key, tile, resources)
+                this.update_lookup(tile, gpu, gl, frame_width)
+                gl.activeTexture(gl.TEXTURE0)
+                gl.bindTexture(gl.TEXTURE_2D, gpu.ranges)
+                gl.activeTexture(gl.TEXTURE1)
+                gl.bindTexture(gl.TEXTURE_2D, gpu.valid)
+                gl.activeTexture(gl.TEXTURE3)
+                gl.bindTexture(gl.TEXTURE_2D, gpu.ranges_c)
+                gl.activeTexture(gl.TEXTURE2)
+                gl.bindTexture(gl.TEXTURE_2D, gpu.edges)
+                uniform1i("u_edges", 2)
+                gl.uniform2f(
+                    gl.getUniformLocation(program, "u_lookup_size"),
+                    gpu.lookup_width,
+                    gpu.lookup_height,
+                )
+                uniform1i("u_irregular", tile.edges == null ? 0 : 1)
+                gl.uniform2f(
+                    gl.getUniformLocation(program, "u_texture_size"),
+                    tile.entry_count,
+                    tile.channel_count,
+                )
+                uniform1f("u_entry_count", tile.entry_count)
+                uniform1f("u_source_time_start", tile.time_start)
+                uniform1f("u_source_time_step", tile.time_step)
+                for (let local = 0; local < tile.channel_count; local++) {
+                    const channel = tile.channel_start + local
+                    const y0 = this.model.channel_y_mins[channel],
+                        y1 = this.model.channel_y_maxs[channel]
+                    const left = clip_x(x0),
+                        right = clip_x(x1)
+                    const bottom = clip_y(y0),
+                        top = clip_y(y1)
+                    gl.bufferData(
+                        gl.ARRAY_BUFFER,
+                        new Float32Array([
+                            left,
+                            bottom,
+                            right,
+                            bottom,
+                            left,
+                            top,
+                            left,
+                            top,
+                            right,
+                            bottom,
+                            right,
+                            top,
+                        ]),
+                        gl.DYNAMIC_DRAW,
                     )
-                    for (const [draw_key, tile] of this.range_parts(key)) {
-                        tile.used = ++this.use_counter
-                        const gpu = this.upload_tile(draw_key, tile, resources)
-                        this.update_lookup(tile, gpu, gl, frame_width)
-                        gl.activeTexture(gl.TEXTURE0)
-                        gl.bindTexture(gl.TEXTURE_2D, gpu.ranges)
-                        gl.activeTexture(gl.TEXTURE1)
-                        gl.bindTexture(gl.TEXTURE_2D, gpu.valid)
-                        gl.activeTexture(gl.TEXTURE3)
-                        gl.bindTexture(gl.TEXTURE_2D, gpu.ranges_c)
-                        gl.activeTexture(gl.TEXTURE2)
-                        gl.bindTexture(gl.TEXTURE_2D, gpu.edges)
-                        uniform1i("u_edges", 2)
-                        gl.uniform2f(
-                            gl.getUniformLocation(program, "u_lookup_size"),
-                            gpu.lookup_width,
-                            gpu.lookup_height,
-                        )
-                        uniform1i("u_irregular", tile.edges == null ? 0 : 1)
-                        gl.uniform2f(
-                            gl.getUniformLocation(program, "u_texture_size"),
-                            tile.entry_count,
-                            tile.channel_count,
-                        )
-                        uniform1f("u_entry_count", tile.entry_count)
-                        uniform1f("u_source_time_start", tile.time_start)
-                        uniform1f("u_source_time_step", tile.time_step)
-                        const x0 = tile.clip_start
-                        const x1 = tile.clip_end
-                        for (let local = 0; local < tile.channel_count; local++) {
-                            const channel = tile.channel_start + local
-                            const y0 = this.model.channel_y_mins[channel],
-                                y1 = this.model.channel_y_maxs[channel]
-                            const left = clip_x(x0),
-                                right = clip_x(x1)
-                            const bottom = clip_y(y0),
-                                top = clip_y(y1)
-                            gl.bufferData(
-                                gl.ARRAY_BUFFER,
-                                new Float32Array([
-                                    left,
-                                    bottom,
-                                    right,
-                                    bottom,
-                                    left,
-                                    top,
-                                    left,
-                                    top,
-                                    right,
-                                    bottom,
-                                    right,
-                                    top,
-                                ]),
-                                gl.DYNAMIC_DRAW,
-                            )
-                            uniform1f("u_channel_row", local)
-                            uniform1f("u_amplitude_scale", this.model.amplitude_scales[channel])
-                            uniform1f("u_amplitude_offset", this.model.amplitude_offsets[channel])
-                            gl.drawArrays(gl.TRIANGLES, 0, 6)
-                        }
-                    }
+                    uniform1f("u_channel_row", local)
+                    uniform1f("u_amplitude_scale", this.model.amplitude_scales[channel])
+                    uniform1f("u_amplitude_offset", this.model.amplitude_offsets[channel])
+                    gl.drawArrays(gl.TRIANGLES, 0, 6)
                 }
+            }
         } catch (error) {
             surface.hidden = true
             this.model.error = `Venn rendering requires WebGL with float textures: ${error}`
