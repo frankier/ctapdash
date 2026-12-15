@@ -75,3 +75,30 @@ def test_webgl_context_restore(page, dashboard_url):
     })""")
     ready(page)
     assert trace_pixels(surface.screenshot()) > 100
+
+
+def test_zoom_reuses_channel_geometry_and_batches_draws(page, dashboard_url):
+    open_viewer(page, dashboard_url)
+    surface = page.locator("canvas.venn-webgl")
+    expect(surface).to_be_visible()
+    # Both channels fit in a single tile. A new range only changes uniforms.
+    surface.evaluate("""canvas => {
+        const gl = canvas.getContext("webgl")
+        const draw = gl.drawArrays.bind(gl), upload = gl.bufferData.bind(gl)
+        window.draws = []
+        window.uploads = 0
+        gl.drawArrays = (mode, first, count) => {
+            window.draws.push(count)
+            draw(mode, first, count)
+        }
+        gl.bufferData = (...args) => {
+            window.uploads++
+            upload(...args)
+        }
+    }""")
+    box = surface.bounding_box()
+    page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+    page.mouse.wheel(0, -120)
+    page.wait_for_function("() => window.draws.length > 0")
+    assert set(page.evaluate("window.draws")) == {12}
+    assert page.evaluate("window.uploads") == 0

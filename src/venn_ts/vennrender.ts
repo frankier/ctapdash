@@ -91,6 +91,7 @@ type GLResources = {
     gl: WebGLRenderingContext
     program: WebGLProgram
     buffer: WebGLBuffer
+    geometry_dirty: boolean
 }
 
 // Bokeh clips glyphs automatically on the primary canvas, but overlays opt in.
@@ -109,7 +110,17 @@ export class TraceOverlay extends GlyphRenderer {
 
 const vertex_source = `
 attribute vec2 a_position;
-void main() { gl_Position = vec4(a_position, 0.0, 1.0); }
+attribute vec3 a_channel;
+varying highp vec3 channel;
+uniform vec2 u_clip_x;
+uniform float u_y_start;
+uniform float u_y_end;
+void main() {
+  float x = mix(u_clip_x.x, u_clip_x.y, a_position.x);
+  float y = (a_position.y - u_y_start) / (u_y_end - u_y_start);
+  gl_Position = vec4(x, 2.0*y - 1.0, 0.0, 1.0);
+  channel = a_channel;
+}
 `
 
 const fragment_source = `
@@ -122,7 +133,7 @@ uniform bool u_irregular;
 uniform vec2 u_lookup_size;
 uniform vec2 u_texture_size;
 uniform float u_entry_count;
-uniform float u_channel_row;
+varying highp vec3 channel;
 uniform float u_source_time_start;
 uniform float u_source_time_step;
 uniform float u_x_start;
@@ -130,14 +141,12 @@ uniform float u_x_end;
 uniform float u_y_start;
 uniform float u_y_end;
 uniform vec2 u_frame_size;
-uniform float u_amplitude_scale;
-uniform float u_amplitude_offset;
 uniform vec4 u_palette[8];
 uniform vec4 u_hull_color;
 uniform bool u_hull_visible;
 
 vec2 texel_position(float index) {
-  return (vec2(index + 0.5, u_channel_row + 0.5)) / u_texture_size;
+  return (vec2(index + 0.5, channel.x + 0.5)) / u_texture_size;
 }
 
 void main() {
@@ -201,8 +210,8 @@ void main() {
   // (zero-height) ranges still light the single row whose extent contains
   // their value.
   float row = (u_y_end - u_y_start) / u_frame_size.y;
-  float v0 = (plot_y - 0.5*row - u_amplitude_offset) / u_amplitude_scale;
-  float v1 = (plot_y + 0.5*row - u_amplitude_offset) / u_amplitude_scale;
+  float v0 = (plot_y - 0.5*row - channel.z) / channel.y;
+  float v1 = (plot_y + 0.5*row - channel.z) / channel.y;
   float v_lo = min(v0, v1);
   float v_hi = max(v0, v1);
   bool inside_a = has_a && amin <= v_hi && amax >= v_lo;
@@ -298,13 +307,19 @@ export class VennTimeSeriesRendererView extends RendererView {
             this.schedule()
         })
         for (const property of [
-            this.model.properties.visible,
-            this.model.properties.venn_visible,
-            this.model.properties.lines_visible,
             this.model.properties.amplitude_scales,
             this.model.properties.amplitude_offsets,
             this.model.properties.channel_y_mins,
             this.model.properties.channel_y_maxs,
+        ])
+            this.connect(property.change, () => {
+                if (this.resources != null) this.resources.geometry_dirty = true
+                this.schedule()
+            })
+        for (const property of [
+            this.model.properties.visible,
+            this.model.properties.venn_visible,
+            this.model.properties.lines_visible,
             this.model.properties.palette,
             this.model.properties.hull_visible,
             this.model.properties.hull_color,
@@ -1090,7 +1105,7 @@ export class VennTimeSeriesRendererView extends RendererView {
             throw new Error(gl.getProgramInfoLog(program) ?? "shader link failed")
         const buffer = gl.createBuffer()
         if (buffer == null) throw new Error("WebGL could not allocate geometry")
-        this.resources = {gl, program, buffer}
+        this.resources = {gl, program, buffer, geometry_dirty: true}
         return this.resources
     }
 
@@ -1299,6 +1314,43 @@ export class VennTimeSeriesRendererView extends RendererView {
         this.update_pagers()
     }
 
+    // Each channel has a static quad. Only the tile's horizontal extent and
+    // the viewport uniforms change while zooming.
+    private bind_channels(resources: GLResources): void {
+        const {gl, program, buffer} = resources
+        gl.bindBuffer(gl.ARRAY_BUFFER, buffer)
+
+        const m = this.model
+        const vertices = new Float32Array(m.channel_names.length * 6 * 5)
+        let i = 0
+        for (let ch = 0; ch < m.channel_names.length; ch++) {
+            const lo = m.channel_y_mins[ch],
+                hi = m.channel_y_maxs[ch]
+            for (const [x, y] of [
+                [0, lo],
+                [1, lo],
+                [0, hi],
+                [0, hi],
+                [1, lo],
+                [1, hi],
+            ]) {
+                vertices[i++] = x
+                vertices[i++] = y
+                vertices[i++] = ch % m.channel_tile_size
+                vertices[i++] = m.amplitude_scales[ch]
+                vertices[i++] = m.amplitude_offsets[ch]
+            }
+        }
+        gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.STATIC_DRAW)
+        resources.geometry_dirty = false
+        const position = gl.getAttribLocation(program, "a_position")
+        const channel = gl.getAttribLocation(program, "a_channel")
+        gl.enableVertexAttribArray(position)
+        gl.enableVertexAttribArray(channel)
+        gl.vertexAttribPointer(position, 2, gl.FLOAT, false, 20, 0)
+        gl.vertexAttribPointer(channel, 3, gl.FLOAT, false, 20, 8)
+    }
+
     private *visible_ranges(): Generator<[string, RangeTile, number, number]> {
         const factor = this.selected_range_factor
         const pages = this.visible_x_pages("venn", factor)
@@ -1343,18 +1395,14 @@ export class VennTimeSeriesRendererView extends RendererView {
         if (surface.hidden || !surface.isConnected) return
         try {
             const resources = this.get_resources(),
-                {gl, program, buffer} = resources
+                {gl, program} = resources
             const {width: frame_width, height: frame_height} = surface
-            const {x_source: x, y_source: y} = this.coordinates
+            const x = this.coordinates.x_source
             const clip_x = (v: number) => (2 * (v - x.start)) / (x.end - x.start) - 1
-            const clip_y = (v: number) => (2 * (v - y.start)) / (y.end - y.start) - 1
             gl.viewport(0, 0, frame_width, frame_height)
             gl.clear(gl.COLOR_BUFFER_BIT)
             gl.useProgram(program)
-            gl.bindBuffer(gl.ARRAY_BUFFER, buffer)
-            const position = gl.getAttribLocation(program, "a_position")
-            gl.enableVertexAttribArray(position)
-            gl.vertexAttribPointer(position, 2, gl.FLOAT, false, 0, 0)
+            if (resources.geometry_dirty) this.bind_channels(resources)
             const uniform1i = (name: string, value: number) =>
                 gl.uniform1i(gl.getUniformLocation(program, name), value)
             const uniform1f = (name: string, value: number) =>
@@ -1389,6 +1437,7 @@ export class VennTimeSeriesRendererView extends RendererView {
             )
             uniform1i("u_hull_visible", this.model.hull_visible ? 1 : 0)
             uniform1i("u_ranges_c", 3)
+            const extent = gl.getUniformLocation(program, "u_clip_x")
             for (const [draw_key, tile, x0, x1] of this.visible_ranges()) {
                 tile.used = ++this.use_counter
                 const gpu = this.upload_tile(draw_key, tile, resources)
@@ -1416,37 +1465,8 @@ export class VennTimeSeriesRendererView extends RendererView {
                 uniform1f("u_entry_count", tile.entry_count)
                 uniform1f("u_source_time_start", tile.time_start)
                 uniform1f("u_source_time_step", tile.time_step)
-                for (let local = 0; local < tile.channel_count; local++) {
-                    const channel = tile.channel_start + local
-                    const y0 = this.model.channel_y_mins[channel],
-                        y1 = this.model.channel_y_maxs[channel]
-                    const left = clip_x(x0),
-                        right = clip_x(x1)
-                    const bottom = clip_y(y0),
-                        top = clip_y(y1)
-                    gl.bufferData(
-                        gl.ARRAY_BUFFER,
-                        new Float32Array([
-                            left,
-                            bottom,
-                            right,
-                            bottom,
-                            left,
-                            top,
-                            left,
-                            top,
-                            right,
-                            bottom,
-                            right,
-                            top,
-                        ]),
-                        gl.DYNAMIC_DRAW,
-                    )
-                    uniform1f("u_channel_row", local)
-                    uniform1f("u_amplitude_scale", this.model.amplitude_scales[channel])
-                    uniform1f("u_amplitude_offset", this.model.amplitude_offsets[channel])
-                    gl.drawArrays(gl.TRIANGLES, 0, 6)
-                }
+                gl.uniform2f(extent, clip_x(x0), clip_x(x1))
+                gl.drawArrays(gl.TRIANGLES, 6 * tile.channel_start, 6 * tile.channel_count)
             }
         } catch (error) {
             surface.hidden = true
