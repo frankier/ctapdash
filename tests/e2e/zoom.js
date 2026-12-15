@@ -23,20 +23,24 @@ async function benchmark() {
     previous = now
   }
 
-  // Count visible tiles consulted during each real WebGL paint, excluding prefetches.
-  let required, available, current
+  // A missing page can skip range_parts or draw one or more fallback pages.
+  // Count only tiles drawn at the selected resolution.
+  let available, current
   const parts = view.range_parts
   view.range_parts = function (key) {
     const tiles = parts.call(this, key)
-    required++
-    if (tiles.length) available++
+    if (tiles[0]?.[1].factor === this.selected_range_factor) available++
     return tiles
   }
   const paint = view._paint
   view._paint = function (ctx) {
-    required = available = 0
+    available = 0
     paint.call(this, ctx)
     if (current) {
+      const delay = performance.now() - current.time
+      const required =
+        view.visible_x_pages("venn", view.selected_range_factor).length *
+        view.visible_channel_pages().length
       const matches =
         Math.abs(range.start - current.start) < 1e-5 && Math.abs(range.end - current.end) < 1e-5
       current.paints.push({
@@ -46,7 +50,7 @@ async function benchmark() {
           required > 0 &&
           available === required &&
           model.current_lod === view.choose_factor(model.range_factors),
-        delay: performance.now() - current.time,
+        delay,
         start: range.start,
         end: range.end,
         required,
