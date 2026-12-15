@@ -1,38 +1,65 @@
-import json
+"""Isolate repeated canvas copies and sample the local runner GPU process on stalls."""
+
 import os
 import subprocess
+import threading
 import time
 from pathlib import Path
 
-import pytest
 from selenium import webdriver
 
+SCRIPT = Path("tests/e2e/focus.js").read_text()
 
-@pytest.mark.parametrize("dashboard_url", ["zoom"], indirect=True)
-@pytest.mark.parametrize("mode", os.environ["MODES"].split(","))
-def test_focus(mode, dashboard_url):
-    with webdriver.Safari() as browser:
-        browser.set_window_size(1280, 900)
-        browser.set_script_timeout(300)
-        if mode != "default":
+
+def gpu():
+    return subprocess.getoutput("pgrep -f '^.*/com.apple.WebKit.GPU$'").split()
+
+
+def sample(mode):
+    for pid in gpu():
+        out = Path(f"gpu-{mode}-{pid}.txt")
+        subprocess.run(["sample", pid, "1", "10", "-file", str(out)], timeout=8)
+        if out.exists():
+            print("STACK", out, flush=True)
+            print(
+                out.read_text(errors="replace").split("Binary Images:")[0][:40000],
+                flush=True,
+            )
+
+
+def test_copies():
+    for mode in os.environ["MODES"].split(","):
+        with webdriver.Safari() as browser:
             browser.get("about:blank")
-            if mode != "wait":
-                subprocess.run(["open", "-a", "Safari"], check=True)
-            if mode == "finder":
-                subprocess.run(["open", "-a", "Finder"], check=True)
+            if mode != "cold":
+                print(
+                    "PROBE warmup",
+                    mode,
+                    browser.execute_script(SCRIPT, "warm", 4),
+                    gpu(),
+                    flush=True,
+                )
+                time.sleep(6)
+                print(
+                    "PROBE check",
+                    mode,
+                    browser.execute_script(SCRIPT, "warm", 1),
+                    gpu(),
+                    flush=True,
+                )
+            timer = threading.Timer(3, sample, args=[mode])
+            timer.start()
+            try:
+                trace = browser.execute_script(SCRIPT, mode, 5)
+            finally:
+                timer.cancel()
+                timer.join()
             time.sleep(1)
-        browser.get(
-            dashboard_url
-            + "/participant/venn-time-series?source=dummy&participant=1001P_dummy_intake"
-        )
-        result = browser.execute_async_script(Path("tests/e2e/zoom.js").read_text())
-        data = browser.execute_script("""
-            return [window.observation,document.hasFocus(),document.visibilityState]
-        """)
-        print(
-            "FOCUS",
-            mode,
-            json.dumps(data),
-            result.get("error", "benchmark passed"),
-            flush=True,
-        )
+            print(
+                "PROBE result",
+                mode,
+                trace,
+                browser.execute_script("return [lost, gl.isContextLost()]"),
+                gpu(),
+                flush=True,
+            )

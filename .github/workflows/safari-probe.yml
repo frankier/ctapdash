@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        modes: ["default,wait,activate", "activate,finder,default"]
+        modes: ["cold,readDest,readSource,hot", "hot,readSource,readDest,cold"]
     env:
       MODES: ${{ matrix.modes }}
     runs-on: macos-latest
@@ -23,17 +23,7 @@ jobs:
       - uses: astral-sh/setup-uv@v6
         with:
           python-version: "3.14"
-      - run: uv sync --locked --group test --group benchmark
-      - run: |
-          swiftc tests/e2e/monitor.swift -o monitor
-          ./monitor > front.log &
-          while true; do
-            echo "$(date -u +%T) $(sysctl -n kern.memorystatus_vm_pressure_level) $(pgrep -f '^.*/com.apple.WebKit.GPU$' | paste -sd ',' - || true)"
-            sleep 1
-          done > pressure.log &
-          uv run --no-sync python -m pytest -qs tests/e2e/probe_safari.py
+      - run: uv run --isolated --no-project --with selenium==4.55.0 --with pytest python -m pytest --noconftest -qs tests/e2e/probe_safari.py
       - if: always()
         run: |
-          cat front.log
-          awk '$2!=a || $3!=b {print; a=$2; b=$3}' pressure.log
-          /usr/bin/log show --last 12m --style compact --predicate 'process CONTAINS "WebKit" OR process == "Safari" OR process == "runningboardd"' | grep -Ei "unresponsive|watchdog|timed out|memory pressure|GPUProcess.*(exit|terminat)|timeout.*GPU" | tail -40 || true
+          /usr/bin/log show --last 10m --style compact --predicate 'process CONTAINS "WebKit" OR process == "Safari"' | grep -Ei "unresponsive|timed out|timeout|GPURestart|CommandBuffer|failed to wait" | cut -c 1-350 | tail -50 || true
