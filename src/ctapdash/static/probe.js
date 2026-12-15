@@ -1,20 +1,41 @@
-// Diagnostic only. Stage WebGL pixels through a 2D canvas to avoid direct drawImage.
-if (navigator.userAgent.includes("Safari/") && !navigator.userAgent.includes("Chrome/")) {
-  const draw = CanvasRenderingContext2D.prototype.drawImage
-  const buffer = document.createElement("canvas")
-  const ctx = buffer.getContext("2d")
-  CanvasRenderingContext2D.prototype.drawImage = function (src, ...args) {
-    const gl = src instanceof HTMLCanvasElement && src.getContext("webgl")
-    if (!gl) return draw.call(this, src, ...args)
-    const {width: w, height: h} = src
-    if (buffer.width !== w) buffer.width = w
-    if (buffer.height !== h) buffer.height = h
-    const pixels = new Uint8Array(w * h * 4)
-    gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, pixels)
-    const image = ctx.createImageData(w, h)
-    for (let i = 0; i < h; i++)
-      image.data.set(pixels.subarray(i * w * 4, (i + 1) * w * 4), (h - 1 - i) * w * 4)
-    ctx.putImageData(image, 0, 0)
-    return draw.call(this, buffer, ...args)
-  }
+// Diagnostic branch only. Observe page lifecycle and GPU state without changing the copy.
+window.observation = []
+window.record = (event, ...extra) => {
+  observation.push([
+    Math.round(performance.now()),
+    event,
+    document.hasFocus(),
+    document.visibilityState,
+    ...extra,
+  ])
+}
+for (const event of [
+  "focus",
+  "blur",
+  "pageshow",
+  "pagehide",
+  "freeze",
+  "resume",
+  "visibilitychange",
+  "webglcontextlost",
+  "webglcontextrestored",
+]) {
+  window.addEventListener(event, (e) => record(event, e.statusMessage), true)
+}
+record("init")
+const draw = CanvasRenderingContext2D.prototype.drawImage
+const webgl = new WeakSet()
+const context = HTMLCanvasElement.prototype.getContext
+HTMLCanvasElement.prototype.getContext = function (kind, ...args) {
+  if (kind === "webgl") webgl.add(this)
+  return context.call(this, kind, ...args)
+}
+let copies = 0
+CanvasRenderingContext2D.prototype.drawImage = function (src, ...args) {
+  if (!webgl.has(src) || copies++ >= 4) return draw.call(this, src, ...args)
+  const gl = src.getContext("webgl")
+  record("before", gl.isContextLost())
+  const result = draw.call(this, src, ...args)
+  record("after", gl.isContextLost())
+  return result
 }

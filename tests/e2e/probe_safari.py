@@ -1,31 +1,45 @@
+import json
+import subprocess
+import time
+from pathlib import Path
+
+import pytest
 from selenium import webdriver
 
 
-def test_copy():
-    with webdriver.Safari() as safari:
-        safari.get("about:blank")
-        print(
-            "Experiment standalone",
-            safari.execute_script("""
-        const src = document.createElement('canvas'), dst = document.createElement('canvas')
-        src.width = dst.width = 958
-        src.height = dst.height = 584
-        document.body.appendChild(dst)
-        const gl = src.getContext('webgl', {antialias:false,depth:false})
-        const ctx = dst.getContext('2d')
-        const trace = []
-        for (let i=0;i<5;i++){
-            gl.clearColor(i/5,0,0,1)
-            gl.clear(gl.COLOR_BUFFER_BIT)
-            gl.finish()
-            if(gl.isContextLost()) {trace.push("lost");break}
-            const t=performance.now()
-            ctx.drawImage(src,0,0,958,584,0,0,958,584)
-            const t2=performance.now()
-            gl.finish()
-            trace.push([t2-t,performance.now()-t2,gl.isContextLost()])
-        }
-        return trace
-        """),
-            flush=True,
-        )
+@pytest.mark.parametrize(
+    "mode", ["viewer", "foreground", "background", "paced", "attached"]
+)
+def test_focus(mode, dashboard_url):
+    with webdriver.Safari() as browser:
+        browser.set_window_size(1280, 900)
+        browser.get("about:blank")
+        subprocess.run(["open", "-a", "Safari"], check=True)
+        time.sleep(1)
+        if mode == "viewer":
+            browser.get(
+                dashboard_url
+                + "/participant/venn-time-series?source=dummy&participant=1001P_dummy_intake"
+            )
+        else:
+            browser.execute_script(Path("src/ctapdash/static/probe.js").read_text())
+            browser.execute_script(Path("tests/e2e/focus.js").read_text(), mode)
+        if mode == "background":
+            first = browser.current_window_handle
+            browser.switch_to.new_window("tab")
+            time.sleep(24)
+            browser.switch_to.window(first)
+        for _ in range(45):
+            time.sleep(1)
+            data = browser.execute_script("""
+              const m=window.Bokeh?.documents?.flatMap(d=>[...d.all_models])
+                .find(m=>m.type==="venn_ts.renderer.VennTimeSeriesRenderer")
+              return [window.observation,window.finished,m?.error,m?.ready,document.hasFocus(),document.visibilityState]
+            """)
+            if (
+                data[1]
+                or data[2]
+                or (data[0] and any(e[1] == "webglcontextlost" for e in data[0]))
+            ):
+                break
+        print("FOCUS", mode, json.dumps(data), flush=True)
