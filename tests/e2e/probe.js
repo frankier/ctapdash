@@ -1,42 +1,69 @@
-function probe(gl, v2 = false) {
-  if (!gl) return null
-  const debug = gl.getExtension("WEBGL_debug_renderer_info")
-  const result = {
-    version: gl.getParameter(gl.VERSION),
-    gpu: debug && gl.getParameter(debug.UNMASKED_RENDERER_WEBGL),
-    lost: gl.isContextLost(),
-    extensions: gl.getSupportedExtensions()?.filter((e) => e.includes("float")),
-    float: !!gl.getExtension("OES_texture_float"),
-    highp: gl.getShaderPrecisionFormat(gl.FRAGMENT_SHADER, gl.HIGH_FLOAT)?.precision,
-    attrs: gl.getContextAttributes(),
-    priorError: gl.getError(),
+const [vertex, fragment, bound] = arguments
+const canvas = document.createElement("canvas")
+canvas.width = canvas.height = 4
+const gl = canvas.getContext("webgl")
+const start = performance.now()
+const trace = []
+function check(stage) {
+  gl.finish()
+  trace.push([stage, performance.now() - start, gl.isContextLost(), gl.getError()])
+}
+try {
+  gl.getExtension("OES_texture_float")
+  check("init")
+  const p = gl.createProgram()
+  for (const [type, source] of [
+    [gl.VERTEX_SHADER, vertex],
+    [gl.FRAGMENT_SHADER, fragment.replace("offset < 2048", "offset < " + bound)],
+  ]) {
+    const s = gl.createShader(type)
+    gl.shaderSource(s, source)
+    gl.compileShader(s)
+    trace.push([gl.getShaderParameter(s, gl.COMPILE_STATUS), gl.getShaderInfoLog(s)])
+    check("compile")
+    gl.attachShader(p, s)
   }
-  const old = gl.getParameter(gl.TEXTURE_BINDING_2D)
-  const texture = gl.createTexture()
-  gl.bindTexture(gl.TEXTURE_2D, texture)
+  gl.linkProgram(p)
+  trace.push([gl.getProgramParameter(p, gl.LINK_STATUS), gl.getProgramInfoLog(p)])
+  check("link")
+  gl.useProgram(p)
+  gl.bindTexture(gl.TEXTURE_2D, gl.createTexture())
   gl.texImage2D(
     gl.TEXTURE_2D,
     0,
-    v2 ? gl.RGBA32F : gl.RGBA,
+    gl.RGBA,
     1,
     1,
     0,
     gl.RGBA,
     gl.FLOAT,
-    new Float32Array([1, 2, 3, 4]),
+    new Float32Array([1, 1, 1, 1]),
   )
-  result.uploadError = gl.getError()
-  gl.bindTexture(gl.TEXTURE_2D, old)
-  gl.deleteTexture(texture)
-  return result
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST)
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST)
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer())
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW)
+  const pos = gl.getAttribLocation(p, "a_position")
+  gl.enableVertexAttribArray(pos)
+  gl.vertexAttribPointer(pos, 2, gl.FLOAT, false, 0, 0)
+  for (const name of [
+    "u_entry_count",
+    "u_source_time_step",
+    "u_amplitude_scale",
+    "u_x_end",
+    "u_y_end",
+  ])
+    gl.uniform1f(gl.getUniformLocation(p, name), 1)
+  gl.uniform2f(gl.getUniformLocation(p, "u_frame_size"), 4, 4)
+  gl.uniform2f(gl.getUniformLocation(p, "u_texture_size"), 1, 1)
+  gl.uniform4fv(gl.getUniformLocation(p, "u_palette"), new Float32Array(32).fill(1))
+  check("setup")
+  gl.drawArrays(gl.TRIANGLES, 0, 3)
+  const pixel = new Uint8Array(4)
+  gl.readPixels(0, 3, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel)
+  trace.push([...pixel])
+  check("draw")
+} catch (e) {
+  trace.push(String(e))
 }
-const view = window.probeView
-const canvas = () => document.createElement("canvas")
-return JSON.stringify({
-  browser: navigator.userAgent,
-  error: view?.model.error,
-  bokeh: view && probe(view.canvas.webgl.canvas.getContext("webgl")),
-  fresh: probe(canvas().getContext("webgl")),
-  webgl2: probe(canvas().getContext("webgl2"), true),
-  hardwareOnly: !!canvas().getContext("webgl", {failIfMajorPerformanceCaveat: true}),
-})
+return JSON.stringify(trace)

@@ -19,3 +19,7 @@ jobs:
           python-version: "3.14"
       - run: uv sync --locked --group test --group benchmark
       - run: uv run --no-sync python -m pytest -qs tests/e2e/probe_safari.py
+      - if: always()
+        run: |
+          ls -1 ~/Library/Logs/DiagnosticReports | head -40
+          log show --last 5m --style compact --predicate 'process == "com.apple.WebKit.GPU" OR process == "MTLCompilerService"' | tail -40
