@@ -1,0 +1,21 @@
+name: Safari WebGL probe
+on:
+  push:
+    branches: [frobotter/safari-webgl-probe]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          system_profiler SPDisplaysDataType
+          sudo safaridriver --enable
+          safaridriver --version
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.14"
+      - run: uv sync --locked --group test --group benchmark
+      - run: uv run --no-sync python -m pytest -qs tests/e2e/probe_safari.py
