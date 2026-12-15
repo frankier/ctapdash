@@ -32,10 +32,10 @@ async function benchmark() {
     if (tiles.length) available++
     return tiles
   }
-  const paint = view._paint
-  view._paint = function (ctx) {
+  const draw = view.draw
+  view.draw = function () {
     required = available = 0
-    paint.call(this, ctx)
+    draw.call(this)
     if (current) {
       const matches =
         Math.abs(range.start - current.start) < 1e-5 && Math.abs(range.end - current.end) < 1e-5
