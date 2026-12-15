@@ -15,12 +15,12 @@
     NSString *source = [NSString stringWithContentsOfFile:@"tests/e2e/focus.js" encoding:NSUTF8StringEncoding error:nil];
     NSString *script = [NSString stringWithFormat:@"(function(){%@})", source];
     [web evaluateJavaScript:[script stringByAppendingString:@"('2d',1)"] completionHandler:^(id value, NSError *error){
-        NSLog(@"PROBE 2D %@ %@", [value.description stringByReplacingOccurrencesOfString:@"\n" withString:@""],error);
+        NSLog(@"PROBE 2D %@ %@", [[value description] stringByReplacingOccurrencesOfString:@"\n" withString:@""],error);
         [web evaluateJavaScript:[script stringByAppendingString:@"('direct',4)"] completionHandler:^(id trace, NSError *error){
-            NSLog(@"PROBE direct %@ %@", [trace.description stringByReplacingOccurrencesOfString:@"\n" withString:@""],error);
+            NSLog(@"PROBE direct %@ %@", [[trace description] stringByReplacingOccurrencesOfString:@"\n" withString:@""],error);
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC),dispatch_get_main_queue(),^{
                 [web evaluateJavaScript:@"[lost,gl.isContextLost()]" completionHandler:^(id state, NSError *e){
-                    NSLog(@"PROBE state %@ %@",[state.description stringByReplacingOccurrencesOfString:@"\n" withString:@""],e);
+                    NSLog(@"PROBE state %@ %@",[[state description] stringByReplacingOccurrencesOfString:@"\n" withString:@""],e);
                     exit(0);
                 }];
             });

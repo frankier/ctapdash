@@ -16,7 +16,25 @@ jobs:
           for mode in default on off; do
             ./canvas "$mode" || echo "PROBE failed $mode"
           done
-          ./canvas default -WebKitDebugUseGPUProcessForDOMRenderingEnabled YES
+          ./canvas default -WebKit2GPUProcessForDOMRendering YES
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.14"
+      - name: Verify the original benchmark in Safari with GPU process DOM rendering
+        if: always()
+        run: |
+          sudo safaridriver --enable
+          uv sync --locked --group test --group benchmark
+          uv run --no-sync python -m ctapdash.build
+          open -a Safari --args -WebKit2GPUProcessForDOMRendering YES
+          sleep 3
+          ps -o pid,command -p "$(pgrep -x Safari | head -1)"
+          ZOOM_BROWSER=safari uv run --no-sync python -m pytest -qs tests/e2e/probe_safari.py tests/e2e/benchmark_zoom.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: safari-zoom
+          path: profiles/zoom-safari.json
       - if: always()
         run: |
           /usr/bin/log show --last 10m --style compact --predicate 'process CONTAINS "WebKit" OR process == "Safari"' | grep -Ei "RemoteImageBuffer|RemoteGraphicsContext|RemoteRenderingBackend|ImageBuffer|IOSurface|CGBitmap|CGContext|failed to create|flushcontext|DrawingBuffer|GPUProcessProxy::didBecome" | cut -c 1-400 | head -60 || true
