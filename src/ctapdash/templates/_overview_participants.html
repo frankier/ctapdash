@@ -1,0 +1,11 @@
+<h2 class="text-xl my-2 mt-4">Participants</h2>
+<div id="overview-participants"
+     hx-get="{{ url_for('overview_participants') }}{{ study_qs }}"
+     hx-trigger="load"
+     hx-on::after-request="if (event.detail.failed) this.textContent = 'Could not load participants. Reload the page to retry.'"
+     aria-live="polite">
+    <p class="animate-pulse text-slate-600 text-center py-12">
+        <img class="inline" src="{{ url_for('static', path='img/flask.gif') }}" alt="">
+        Loading participants…
+    </p>
+</div>

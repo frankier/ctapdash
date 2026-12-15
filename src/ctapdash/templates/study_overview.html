@@ -34,10 +34,7 @@
             <p>{{ study.instances.values()|map(attribute='pipeline')|unique|list|length }} pipelines, {{ study.instances|length }} instances</p>
             <h2 class="text-xl my-2">Pipeline tree</h2>
             <ul>{% for key in study.children[none] %}{{ branch(key) }}{% endfor %}</ul>
-            <h2 class="text-xl my-2">Participants</h2>
-            <ul>{% for case, count in participants %}
-                <li><a class="text-blue-800 underline" href="{{ url_for('participant_overview') }}{{ study_qs }}&participant={{ case|urlencode }}">{{ case }}</a> ({{ count }} {{ "recording" if count == 1 else "recordings" }})</li>
-            {% endfor %}</ul>
+            {% include "_overview_participants.html" %}
         {% endif %}
     </main>
 {% endblock %}

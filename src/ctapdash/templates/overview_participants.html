@@ -1,0 +1,61 @@
+<div class="max-w-full overflow-x-auto">
+    <table class="border-collapse text-sm">
+        <thead class="bg-slate-200">
+            <tr>
+                <th scope="col" rowspan="2" class="border border-slate-300 px-3 py-2 text-left">Participant</th>
+                {% if show_instance %}
+                    <th scope="col" rowspan="2" class="border border-slate-300 px-3 py-2 text-left">Instance</th>
+                {% endif %}
+                <th scope="col" rowspan="2" class="border border-slate-300 px-3 py-2 text-left">Step set</th>
+                <th scope="col" rowspan="2" class="border border-slate-300 px-3 py-2 text-left">Directory</th>
+                <th scope="colgroup" colspan="3" class="border border-slate-300 px-3 py-2 text-center">Duration (s)</th>
+                <th scope="col" rowspan="2" class="border border-slate-300 px-3 py-2 text-right">Epochs</th>
+                <th scope="col" rowspan="2" class="border border-slate-300 px-3 py-2 text-right">Samples</th>
+                <th scope="col" rowspan="2" class="border border-slate-300 px-3 py-2 text-right">Channels</th>
+                <th scope="colgroup" colspan="2" rowspan="2" class="border border-slate-300 px-3 py-2 text-center">Total</th>
+            </tr>
+            <tr>
+                <th scope="col" class="border border-slate-300 px-3 py-2 text-left">Epoch</th>
+                <th scope="col" class="border border-slate-300 px-3 py-2 text-left">Samples</th>
+                <th scope="col" class="border border-slate-300 px-3 py-2 text-left">Spanned</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for participant, step_set_rows in participant_step_sets.items() %}
+                {% set has_problems = step_set_rows|selectattr('error')|list %}
+                {% for step_set in step_set_rows or [none] %}
+                    <tr>
+                        {% if loop.first %}
+                            <th scope="row" class="border border-slate-300 px-3 py-2 text-left font-normal" rowspan="{{ step_set_rows|length or 1 }}">
+                                <a
+                                    class="text-blue-800 hover:underline"
+                                    href="{{ url_for('participant_overview') }}{{ source_qs }}&participant={{ participant|urlencode }}">
+                                    {{ participant }}
+                                </a>
+                                {% if has_problems %}
+                                    <span class="text-amber-800">Has problems</span>
+                                {% endif %}
+                            </th>
+                        {% endif %}
+                        {% if not step_set %}
+                            <td colspan="{{ 11 if show_instance else 10 }}" class="border border-slate-300 px-3 py-2">No recordings</td>
+                        {% else %}
+                            {% if show_instance %}
+                                <td class="border border-slate-300 px-3 py-2">{{ step_set.instance }}</td>
+                            {% endif %}
+                            <td class="border border-slate-300 px-3 py-2">{{ step_set.number }}</td>
+                            <td class="border border-slate-300 px-3 py-2">{{ step_set.directory }}</td>
+                            {% include "_recording_cells.html" %}
+                            {% if loop.first %}
+                                <td class="border border-slate-300 px-3 py-2 text-right tabular-nums" rowspan="{{ step_set_rows|length or 1 }}">
+                                    {{ step_set_rows|rejectattr('error')|sum(attribute='total') }}
+                                    {% if has_problems %}(incomplete){% endif %}
+                                </td>
+                            {% endif %}
+                        {% endif %}
+                    </tr>
+                {% endfor %}
+            {% endfor %}
+        </tbody>
+    </table>
+</div>

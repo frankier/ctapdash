@@ -239,6 +239,8 @@ def participant_context(request, default_participant=None):
 @query_params()
 async def dataset_overview(request):
     source = request.query_params.get("source")
+    if not source:
+        raise HTTPException(400, "Source must be specified in the request.")
     if source in SETTINGS.sources:
         if "instance" in request.query_params:
             return RedirectResponse(
@@ -250,31 +252,39 @@ async def dataset_overview(request):
             return templates.TemplateResponse(request, "study_overview.html")
         if study is not None:
             return templates.TemplateResponse(request, "study_overview.html")
-    context = participant_context(request)
-    context["view"] = "dataset-overview"
-    dataset = ObservationData.from_request(request)
-    participant_step_sets = {}
-    participants = dataset.get_all_step_sets()["participants"]
-    for participant, _ in participants:
-        participant_dataset = dataset.with_participant(participant)
-        step_sets = participant_dataset.get_step_sets()
-        await _wait_metadata(request, participant_dataset, step_sets)
-        step_set_rows = await run_in_threadpool(
-            _participant_step_set_rows,
-            participant_dataset.source_path,
-            step_sets,
-            participant,
-        )
-        participant_step_sets[participant] = step_set_rows
-    context["participant_step_sets"] = participant_step_sets
-    context["participant_totals"] = {
-        participant: sum(row.get("total", 0) for row in rows)
-        for participant, rows in participant_step_sets.items()
-    }
     return templates.TemplateResponse(
+        request, "dataset_overview.html", context={"view": "dataset-overview"}
+    )
+
+
+@query_params()
+async def overview_participants(request):
+    dataset = ObservationData.from_request(request)
+    instances = (
+        dataset.branches if isinstance(dataset, StudyObservation) else {None: dataset}
+    )
+    participant_step_sets = {}
+    for participant, _ in dataset.get_all_step_sets()["participants"]:
+        rows = []
+        for key, branch in instances.items():
+            observation = branch.with_participant(participant)
+            step_sets = observation.get_step_sets()
+            if not step_sets:
+                continue
+            await _wait_metadata(request, observation, step_sets)
+            branch_rows = await run_in_threadpool(
+                _participant_step_set_rows, branch.source_path, step_sets, participant
+            )
+            rows.extend(dict(row, instance=key) for row in branch_rows)
+        participant_step_sets[participant] = rows
+    return safe_templates.TemplateResponse(
         request,
-        "dataset_overview.html",
-        context=context,
+        "overview_participants.html",
+        context={
+            "source_qs": "?" + urlencode({"source": dataset.source}),
+            "show_instance": len(instances) > 1,
+            "participant_step_sets": participant_step_sets,
+        },
     )
 
 
@@ -730,6 +740,11 @@ def create_app(debug=False, session=None):
             WebSocketRoute("/cache-status", cache_status, name="cache_status"),
             Mount("/static", app=StaticFiles(directory=STATIC_DIR), name="static"),
             Route("/overview", dataset_overview, name="dataset_overview"),
+            Route(
+                "/overview/participants",
+                overview_participants,
+                name="overview_participants",
+            ),
             Route("/participant", participant_select, name="participant_select"),
             Route(
                 "/participant/overview",

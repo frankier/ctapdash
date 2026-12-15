@@ -30,10 +30,10 @@ def dashboard_url(tmp_path_factory, request):
                 samples=signal
                 + 0.1 * rng.standard_normal(signal.shape, dtype=np.float32),
             )
-    if getattr(request, "param", None) == "branches":
+    if getattr(request, "param", None) in ("branches", "single"):
         from tests.dummy_data import write_branches
 
-        write_branches(directory / "TAPPED")
+        write_branches(directory / "TAPPED", single=request.param == "single")
     if getattr(request, "param", None) == "damaged":
         root = directory / "TAPPED"
         for step in ("1_load", "2_rough_clean"):
