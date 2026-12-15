@@ -680,7 +680,7 @@ def _build_comparison(doc, dataset, steps):
                     ]
                 ),
                 channel_names=channels,
-                channel_tile_size=8,
+                channel_tile_size=4,
                 amplitude_scales=scales,
                 amplitude_offsets=offsets,
                 channel_y_mins=channel_y_mins,
