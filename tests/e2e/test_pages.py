@@ -585,6 +585,22 @@ def test_single_instance_participant_table(page, dashboard_url):
 
 
 @pytest.mark.parametrize("dashboard_url", ["branches"], indirect=True)
+def test_quality_control_branch_shares_filter_bar(page, dashboard_url):
+    visit(
+        page,
+        dashboard_url,
+        "/participant/quality-control?source=dummy&participant=case&instance=fast/blink",
+    )
+    filters = page.get_by_role("group", name="Quality control filters")
+    branch = filters.get_by_label("Pipeline branch:")
+    expect(filters.get_by_label("Function:")).to_be_visible()
+    expect(branch).to_have_value("fast/blink")
+    branch.select_option("slow/blink")
+    expect(page).to_have_url(re.compile("instance=slow%2Fblink"))
+    expect(branch).to_have_value("slow/blink")
+
+
+@pytest.mark.parametrize("dashboard_url", ["branches"], indirect=True)
 def test_study_navigation_and_bookmarked_branch(page, dashboard_url):
     visit(page, dashboard_url, "/overview?source=dummy")
     expect(page.get_by_text("3 pipelines, 4 instances")).to_be_visible()
