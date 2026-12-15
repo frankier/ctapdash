@@ -6,7 +6,9 @@ from playwright.sync_api import expect
 
 @pytest.mark.parametrize("dashboard_url", ["damaged"], indirect=True)
 def test_recording_problems(page, dashboard_url):
-    response = page.goto(dashboard_url + "/overview?source=dummy")
+    with page.expect_request("**/overview/participants?source=dummy") as request:
+        response = page.goto(dashboard_url + "/overview?source=dummy")
+    assert request.value.headers["hx-request"] == "true"
     assert response.status == 200
     expect(page.get_by_role("rowheader", name="mixed Has problems")).to_be_visible()
     expect(page.get_by_role("rowheader", name="broken Has problems")).to_be_visible()

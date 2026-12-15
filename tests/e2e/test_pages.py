@@ -571,6 +571,19 @@ def test_venndiff_failed_overview(page, dashboard_url):
     expect(page.get_by_text("Preparing EEG overview...", exact=True)).to_be_hidden()
 
 
+@pytest.mark.parametrize("dashboard_url", ["single"], indirect=True)
+def test_single_instance_participant_table(page, dashboard_url):
+    with page.expect_request("**/overview/participants?source=dummy") as request:
+        visit(page, dashboard_url, "/overview?source=dummy")
+    assert request.value.headers["hx-request"] == "true"
+    table = page.locator("#overview-participants table")
+    expect(table.get_by_role("cell", name="1_clean")).to_be_visible()
+    expect(table.get_by_role("columnheader", name="Instance")).to_have_count(0)
+    pending = table.get_by_role("row").filter(has_text="pending")
+    expect(pending.get_by_role("link", name="pending")).to_be_visible()
+    expect(pending).to_contain_text("No recordings")
+
+
 @pytest.mark.parametrize("dashboard_url", ["branches"], indirect=True)
 def test_study_navigation_and_bookmarked_branch(page, dashboard_url):
     visit(page, dashboard_url, "/overview?source=dummy")
@@ -581,6 +594,15 @@ def test_study_navigation_and_bookmarked_branch(page, dashboard_url):
     expect(
         page.get_by_text("1_clean (1 func, checkpointed)", exact=True)
     ).to_have_count(4)
+    table = page.locator("#overview-participants table")
+    expect(table.get_by_role("columnheader", name="Instance")).to_be_visible()
+    for key, samples in [("fast/blink", "512"), ("slow/blink", "640")]:
+        row = table.get_by_role("row").filter(has_text=key)
+        for value in ("1", "1_clean", samples):
+            expect(
+                row.get_by_role("cell", name=value, exact=True).first
+            ).to_be_visible()
+    expect(table.get_by_role("cell", name="2304", exact=True)).to_be_visible()
     page.get_by_role("link", name="case", exact=True).click()
     labels = ["fast/blink/1_clean", "slow/blink/1_clean"]
     for label, samples in zip(labels, ["512", "640"], strict=True):

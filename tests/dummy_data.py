@@ -173,20 +173,18 @@ if __name__ == "__main__":
     print(write_dataset(parser.parse_args().directory))
 
 
-def write_branches(root):
-    import json
-
+def write_branches(root, *, single=False):
     instances = []
     calls = [{"id": "peek", "operation": "ctap:peek_data", "args": {}}]
-    for parent in ("fast", "slow"):
+    for parent in ("fast",) if single else ("fast", "slow"):
         child = parent + "/blink"
-        for key in (parent, child):
+        for key in (child,) if single else (parent, child):
             instance = {
                 "id": key,
                 "pipeline": key.split("/")[-1],
                 "analysisRoot": key + "/tppd",
             }
-            if key == child:
+            if key == child and not single:
                 instance["source"] = {
                     "kind": "checkpoint",
                     "instanceId": parent,
@@ -201,6 +199,7 @@ def write_branches(root):
         logs = root / child / "tppd/logs/CTAP_peek_data"
         logs.mkdir(parents=True)
         (logs / "case.log").write_text(parent + " branch log")
+        (logs / "pending.log").write_text("Awaiting recording")
     design = {
         "instances": instances,
         "pipelines": [
