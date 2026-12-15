@@ -49,7 +49,7 @@ def test_copies(mode):
             "PROBE result",
             mode,
             trace,
-            browser.execute_script("return [lost, gl.isContextLost()]"),
+            browser.execute_script("return [window.lost, window.gl?.isContextLost()]"),
             gpu(),
             flush=True,
         )
