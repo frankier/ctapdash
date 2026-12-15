@@ -3,7 +3,7 @@ from selenium import webdriver
 
 
 def test_shader(dashboard_url):
-    for mode in ["skip", "short", "full"]:
+    for mode in ["noblit", "cpu", "preserve", "depth", "full"]:
         with webdriver.Safari() as safari:
             safari.set_window_size(1280, 900)
             safari.get(
@@ -11,7 +11,7 @@ def test_shader(dashboard_url):
                 + "/participant/venn-time-series?source=dummy&participant=1001P_dummy_intake#"
                 + mode
             )
-            for _ in range(40):
+            for _ in range(20):
                 time.sleep(1)
                 result = safari.execute_script("""
                 const m = window.Bokeh?.documents?.flatMap(d => [...d.all_models])

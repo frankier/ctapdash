@@ -48,3 +48,25 @@ for (const name of [
     return result
   }
 }
+const context = HTMLCanvasElement.prototype.getContext
+const webgl = new WeakSet()
+HTMLCanvasElement.prototype.getContext = function (type, attrs, ...rest) {
+  if (type === "webgl") {
+    webgl.add(this)
+    if (mode === "preserve") attrs = {...attrs, preserveDrawingBuffer: true}
+    if (mode === "depth") attrs = {...attrs, depth: true}
+  } else if (type === "2d" && mode === "cpu") attrs = {...attrs, willReadFrequently: true}
+  return context.call(this, type, attrs, ...rest)
+}
+const draw = CanvasRenderingContext2D.prototype.drawImage
+CanvasRenderingContext2D.prototype.drawImage = function (src, ...args) {
+  if (!webgl.has(src)) return draw.call(this, src, ...args)
+  trace.push(["blit", src.width, src.height, ...args])
+  if (mode === "noblit") return
+  const gl = src.getContext("webgl")
+  const start = performance.now()
+  const result = draw.call(this, src, ...args)
+  gl.finish()
+  trace.push(["after", performance.now() - start, gl.isContextLost()])
+  return result
+}
