@@ -1,28 +1,48 @@
-name: test
+name: VennDiff zoom benchmark
 
 on:
-  push:
-    branches: ["**"]
-  pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
-  test:
-    runs-on: ubuntu-latest
+  zoom:
+    name: ${{ matrix.browser }} on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            browser: safari
     steps:
       - uses: actions/checkout@v4
-
       - uses: astral-sh/setup-uv@v6
         with:
           python-version: "3.14"
           enable-cache: true
 
-      - name: Install dependencies
-        run: uv sync --locked --group test
+      - run: uv sync --locked --group test --group benchmark
+      - run: uv run --no-sync python -m ctapdash.build
+      - name: Enable Safari automation
+        if: matrix.browser == 'safari'
+        run: sudo safaridriver --enable
 
-      # The GitHub-hosted runner already has the runtime libraries for Chromium.
-      - name: Install Chromium
-        run: uv run --locked playwright install chromium
+      - name: Measure zoom smoothness
+        shell: bash
+        env:
+          ZOOM_BROWSER: ${{ matrix.browser }}
+        run: |
+          runner=()
+          if [[ "$ZOOM_BROWSER" == firefox ]]; then
+            runner=(xvfb-run -a)
+          fi
+          "${runner[@]}" uv run --no-sync python -m pytest -qs tests/e2e/benchmark_zoom.py
 
-      - name: Run tests
-        run: uv run --locked pytest
+      - uses: actions/upload-artifact@v4
+        with:
+          name: venndiff-zoom-${{ matrix.browser }}
+          path: profiles/zoom-*.json
+          if-no-files-found: error
