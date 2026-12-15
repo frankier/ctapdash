@@ -18,6 +18,18 @@ from tests.dummy_data import write_dataset, write_eeglab
 def dashboard_url(tmp_path_factory, request):
     directory = tmp_path_factory.mktemp("dashboard")
     config = write_dataset(directory)
+    if getattr(request, "param", None) == "zoom":
+        import numpy as np
+
+        rng = np.random.default_rng(42)
+        signal = rng.standard_normal((1, 16, 60_000), dtype=np.float32)
+        for step in ("1_load", "2_rough_clean", "3_fine_clean"):
+            write_eeglab(
+                directory / "TAPPED" / step,
+                stem="1001P_dummy_intake",
+                samples=signal
+                + 0.1 * rng.standard_normal(signal.shape, dtype=np.float32),
+            )
     if getattr(request, "param", None) == "branches":
         from tests.dummy_data import write_branches
 

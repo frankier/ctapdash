@@ -14,21 +14,25 @@ def write_eeglab(
     *,
     stem=None,
     n_times=4,
+    samples=None,
     epoch_starts=None,
     event_types=None,
     durations=None,
 ):
     """Write external float32 samples and top-level EEGLAB MAT metadata."""
     tmp_path.mkdir(parents=True, exist_ok=True)
-    n_channels = 2
-    data = np.arange(n_epochs * n_channels * n_times, dtype=np.float32).reshape(
-        n_epochs, n_channels, n_times
-    )
+    if samples is None:
+        samples = np.arange(n_epochs * 2 * n_times, dtype=np.float32).reshape(
+            n_epochs, 2, n_times
+        )
+    n_epochs, n_channels, n_times = samples.shape
     stem = stem or ("epochs" if n_epochs > 1 else "raw")
     fdt_path = tmp_path / f"{stem}.fdt"
-    data.transpose(1, 2, 0).ravel(order="F").tofile(fdt_path)
+    samples.transpose(1, 2, 0).ravel(order="F").tofile(fdt_path)
 
-    chanlocs = np.rec.fromarrays([["A", "B"]], names=["labels"])
+    chanlocs = np.rec.fromarrays(
+        [[chr(65 + i) for i in range(n_channels)]], names=["labels"]
+    )
     eeg = {
         "trials": n_epochs,
         "srate": 100.0,
