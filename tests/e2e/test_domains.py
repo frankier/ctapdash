@@ -556,3 +556,53 @@ def test_event_gutter_inspection_filters_and_epoch_selection(page, dashboard_url
     expect(guide).to_be_hidden()
     highlight.check()
     expect(guide).to_be_visible()
+
+
+def test_zoom_uses_cached_ranges_until_replacement_arrives(page, dashboard_url):
+    open_viewer(page, dashboard_url)
+    renderer = f"{MODELS}.find(m => m.type === 'venn_ts.renderer.VennTimeSeriesRenderer' && Bokeh.index.find_one(m))"
+
+    def wait_for_level(factor):
+        page.wait_for_function(
+            f"""factor => {{
+                const m = {renderer};
+                const ranges = [...Bokeh.index.find_one(m).visible_ranges()];
+                return m.ready && !m.error && ranges.length > 0 &&
+                    ranges.every(([, tile]) => tile.factor === factor);
+            }}""",
+            arg=factor,
+        )
+
+    # Fit several fine pages inside one coarse page.
+    page.evaluate(f"""() => {{
+        const m = {renderer};
+        m.page_size = 128;
+        Bokeh.index.find_one(m).plan_requests();
+    }}""")
+    wait_for_level(1)
+    # Inspect before the server can supply the requested level.
+    assert page.evaluate(f"""() => {{
+        const m = {renderer};
+        const view = Bokeh.index.find_one(m);
+        const before = [...view.visible_ranges()];
+        m.range_factors = [64];
+        view.plan_requests();
+        const during = [...view.visible_ranges()];
+        return !m.ready && during.length === before.length &&
+            during.every(([key], i) => key === before[i][0]);
+    }}""")
+    wait_for_level(64)
+    # On the way back, only one fine page is missing. The coarse tile
+    # must not show through transparent pixels in either neighbor.
+    bounds = page.evaluate(f"""() => {{
+        const m = {renderer};
+        const view = Bokeh.index.find_one(m);
+        view.epoch_tiles.delete(view.tile_key("venn", 1, 1, 0));
+        m.range_factors = [1];
+        view.plan_requests();
+        return [...view.visible_ranges()].filter(([, tile]) => tile.factor === 64)
+            .map(([, , left, right]) => [left, right]);
+    }}""")
+    assert len(bounds) == 1
+    assert bounds[0] == pytest.approx([1.28, 2.56])
+    wait_for_level(1)
