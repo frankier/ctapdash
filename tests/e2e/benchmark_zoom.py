@@ -44,7 +44,10 @@ def summarize(steps, period):
 
 
 @pytest.mark.parametrize("dashboard_url", ["zoom"], indirect=True)
-def test_zoom(dashboard_url):
+@pytest.mark.parametrize(
+    "trial", ["mixed1", "visible1", "visible2", "mixed2", "mixed3", "visible3"]
+)
+def test_zoom(dashboard_url, trial):
     name = os.environ.get("ZOOM_BROWSER", "chrome")
     with browser(name) as driver:
         driver.set_window_size(1280, 900)
@@ -53,9 +56,31 @@ def test_zoom(dashboard_url):
             dashboard_url
             + "/participant/venn-time-series?source=dummy&participant=1001P_dummy_intake"
         )
-        result = driver.execute_async_script(
-            Path(__file__).with_name("zoom.js").read_text()
+        script = Path(__file__).with_name("zoom.js").read_text()
+        probe = """
+  const initialSeq = model.request_seq
+  const pages = view.request_pages.bind(view)
+  let tiles = 0, speculative = 0
+  view.request_pages = (prefetch) => {
+    if (MIXED && !prefetch) return false
+    const seq = model.request_seq
+    const missing = pages(prefetch)
+    if (seq !== model.request_seq) {
+      tiles += model.requested_tiles.length
+      for (const [layer, factor, x, y] of model.requested_tiles)
+        if (!view.visible_x_pages(layer, factor).includes(x) ||
+            !view.visible_channel_pages().includes(y)) speculative++
+    }
+    return missing
+  }
+  const idle = []
+""".replace("MIXED", "true" if trial.startswith("mixed") else "false")
+        script = script.replace("const idle = []", probe).replace(
+            "return {idle, scenarios",
+            "return {tiles, speculative, requests: model.request_seq - initialSeq, idle, scenarios",
         )
+        result = driver.execute_async_script(script)
+        assert result["tiles"] > 0
         assert "error" not in result, result.get("error")
         result["browser"] = name
         result["version"] = driver.capabilities["browserVersion"]
@@ -63,7 +88,7 @@ def test_zoom(dashboard_url):
     summary = result["summary"] = {
         label: summarize(steps, period) for label, steps in result["scenarios"].items()
     }
-    output = Path("profiles") / f"zoom-{name}.json"
+    output = Path("profiles") / f"zoom-{name}-{trial}.json"
     output.parent.mkdir(exist_ok=True)
     output.write_text(json.dumps(result, indent=2))
     columns = next(iter(summary.values())).keys()
